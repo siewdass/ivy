@@ -18,6 +18,7 @@ import kotlin.math.sin
 class HudView(context: Context) : View(context) {
 
     enum class Anim { LIQUID, WAVE, FFT, FLAT, ORB }
+    enum class Focus { ALL, BATTERY, NOTIFS, CLOCK, RESOURCES, LIQUID, BARS }
 
     enum class Palette(val main: Int, val alt: Int, val dim: Int) {
         CYAN(0xFF00CFFF.toInt(), 0xFF00FFF7.toInt(), 0xFF0B2B38.toInt()),
@@ -38,6 +39,8 @@ class HudView(context: Context) : View(context) {
     var media = 0f   // reproducción (música/video), 0..1
     var animate = true
     var anim = Anim.ORB
+    var focus = Focus.ALL
+    var dimOthers = false   // solo el tour lo usa; el home queda igual
 
     private val t0 = System.currentTimeMillis()
     private val MEDIA = 0xFFFF7AB8.toInt()
@@ -46,6 +49,7 @@ class HudView(context: Context) : View(context) {
     private var lastFrameMs = 0L
     private var orbAngle = 0f
     private var lastNetMs = 0L
+    private var fade = 1f   // multiplicador de alpha de la capa que no está en foco
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
 
@@ -59,7 +63,9 @@ class HudView(context: Context) : View(context) {
         val spin = t * 7f
         // ambos tramos del mismo grosor que la aguja de la hora, y opuestos entre sí
         val arcW = 3.2f * k
+        focusOn(Focus.BATTERY)
         dataArc(canvas, cx, cy, r * 0.975f, arcW, -128f + spin, 62f, battery / 100f, batteryColor(), Style.SOLID)
+        focusOn(Focus.NOTIFS)
         dataArc(canvas, cx, cy, r * 0.975f, arcW, 57f + spin, 52f, (notifs / 6f).coerceIn(0.05f, 1f), NOTIF, Style.DASH)
 
         // tiempo entre frames, para la rotación del líquido
@@ -77,6 +83,7 @@ class HudView(context: Context) : View(context) {
         val min = cal.get(java.util.Calendar.MINUTE) + sec / 60f
         val hour = cal.get(java.util.Calendar.HOUR) + min / 60f
 
+        focusOn(Focus.CLOCK)
         // esfera: 60 marcas fijas, más largas cada 5
         stroke.color = tint(palette.alt, 140)
         for (i in 0 until 60) {
@@ -92,6 +99,7 @@ class HudView(context: Context) : View(context) {
         clockHand(canvas, cx, cy, r, k, min * 6f, 0.710f, 2.1f, palette.alt)
         clockHand(canvas, cx, cy, r, k, sec * 6f, 0.660f, 1.2f, palette.alt)
 
+        focusOn(Focus.RESOURCES)
         // anillos de recursos: el tramo encendido es el valor, el resto queda tenue
         resourceRing(canvas, cx, cy, r * 0.36f, k, cpu, 0xFFE5484D.toInt(), -t * 22f)
         resourceRing(canvas, cx, cy, r * 0.44f, k, ram, 0xFFB388FF.toInt(), t * 16f)
@@ -99,10 +107,12 @@ class HudView(context: Context) : View(context) {
 
         // barras de audio: media izquierda = micrófono, media derecha = voz
         // barras: arriba reproducción (rosa), abajo micrófono (lima)
+        focusOn(Focus.BARS)
         bars(canvas, cx, cy, r, k, t, 180f, 180f, mediaLevel(t), MEDIA)
         bars(canvas, cx, cy, r, k, t, 0f, 180f, micLevel(t), MIC)
 
         // núcleo
+        focusOn(Focus.LIQUID)
         val glowR = r * 0.46f
         fill.shader = RadialGradient(
             cx, cy, glowR,
@@ -135,6 +145,7 @@ class HudView(context: Context) : View(context) {
 
         // etiquetas de cada sección
         // separadores entre secciones
+        focusOn(Focus.ALL)
         stroke.color = tint(palette.dim, 200)
         stroke.strokeWidth = 1.5f * k
         for (ang in listOf(-146f, -66f, -30f, 26f, 130f, 192f)) {
@@ -400,5 +411,12 @@ class HudView(context: Context) : View(context) {
 
     private fun notifColor(): Int = NOTIF
 
-    private fun tint(color: Int, a: Int): Int = Color.argb(a.coerceIn(0, 255), Color.red(color), Color.green(color), Color.blue(color))
+    private fun focusOn(layer: Focus) {
+        fade = if (!dimOthers || focus == Focus.ALL || focus == layer) 1f else 0.25f
+    }
+
+    private fun tint(color: Int, a: Int): Int {
+        val alpha = (a * fade).toInt().coerceIn(0, 255)
+        return Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color))
+    }
 }

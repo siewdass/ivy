@@ -82,6 +82,12 @@ class MainActivity : Activity() {
 
         orb.setOnClickListener { toggle() }
         root.setOnClickListener { toggle() }
+        val reopen = View.OnLongClickListener {
+            startActivity(Intent(this, com.nexus.voice.onboarding.OnboardingActivity::class.java))
+            true
+        }
+        orb.setOnLongClickListener(reopen)
+        root.setOnLongClickListener(reopen)
 
         voice.onLine = { line -> runOnUiThread { appendLog(line) } }
         voice.brain.status = { line -> runOnUiThread { appendLog(line) } }
@@ -100,7 +106,10 @@ class MainActivity : Activity() {
             startForegroundService(Intent(this, WakeWordService::class.java).putExtra("tcp", it))
         }
 
-        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+        if (!Prefs.onboarded(this)) {
+            startActivity(Intent(this, com.nexus.voice.onboarding.OnboardingActivity::class.java))
+        } else if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            // permiso perdido: se vuelve a pedir aquí, sin pasar por el wizard
             requestPermissions(
                 buildList {
                     add(android.Manifest.permission.RECORD_AUDIO)

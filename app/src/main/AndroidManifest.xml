@@ -12,7 +12,7 @@
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
 
     <application
-        android:label="Nexus"
+        android:label="Ivy"
         android:icon="@android:drawable/ic_btn_speak_now"
         android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
 
@@ -28,10 +28,15 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".onboarding.OnboardingActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" />
+
         <service
             android:name=".notify.NotifyService"
             android:exported="true"
-            android:label="Nexus notificaciones"
+            android:label="Ivy notificaciones"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />
