@@ -1,0 +1,7 @@
+root ::= open | flash | photo | cloud
+open ::= "{\"tool\":\"open_app\",\"args\":{\"name\":\"" str "\"}}"
+flash ::= "{\"tool\":\"flashlight\",\"args\":{\"on\":" bool "}}"
+photo ::= "{\"tool\":\"take_photo\",\"args\":{}}"
+cloud ::= "{\"tool\":\"cloud\",\"args\":{\"request\":\"" str "\"}}"
+bool ::= "true" | "false"
+str ::= [^"\\\x00-\x1f]*

@@ -1,0 +1,254 @@
+package com.nexus.voice
+
+import android.app.Activity
+import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
+import android.os.Build
+import android.os.Bundle
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.TextView
+import com.nexus.voice.voice.VoiceFlow
+import com.nexus.voice.wake.WakeWordService
+
+/** Immersive home screen: nothing but the orb and the last few log lines. */
+class MainActivity : Activity() {
+
+    private lateinit var orb: HudView
+    private lateinit var logView: TextView
+    private lateinit var clock: TextView
+    private var listening = false
+    private val voice by lazy { VoiceFlow(this) }
+    private val listener: (String) -> Unit = { line -> runOnUiThread { appendLog(line) } }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(Color.BLACK)
+            setPadding(48, 148, 48, 96)
+        }
+
+        orb = HudView(this).apply {
+            animate = intent.getStringExtra("freeze") != "1"
+            anim = when (intent.getStringExtra("anim")) {
+                "wave" -> HudView.Anim.WAVE
+                "fft" -> HudView.Anim.FFT
+                "flat" -> HudView.Anim.FLAT
+                "orb" -> HudView.Anim.ORB
+                "liquid" -> HudView.Anim.LIQUID
+                else -> HudView.Anim.ORB
+            }
+            palette = when (intent.getStringExtra("hud")) {
+                "red" -> HudView.Palette.RED
+                "warm" -> HudView.Palette.WARM
+                else -> HudView.Palette.CYAN
+            }
+        }
+        clock = TextView(this).apply {
+            textSize = 15f
+            setTextColor(Color.parseColor("#9BA1A6"))
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, 12)
+        }
+        logView = TextView(this).apply {
+            textSize = 11f
+            setTextColor(Color.DKGRAY)
+            setTypeface(Typeface.MONOSPACE)
+            gravity = Gravity.CENTER
+            setPadding(0, 48, 0, 0)
+        }
+
+        val center = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            addView(orb, LinearLayout.LayoutParams((310 * resources.displayMetrics.density).toInt(), (310 * resources.displayMetrics.density).toInt()))
+        }
+        root.addView(clock)
+        root.addView(center, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        if (BuildConfig.DEBUG) {
+            root.addView(textInput())
+            root.addView(logView)
+        }
+        setContentView(root)
+        immersive()
+
+        orb.setOnClickListener { toggle() }
+        root.setOnClickListener { toggle() }
+
+        voice.onLine = { line -> runOnUiThread { appendLog(line) } }
+        voice.brain.status = { line -> runOnUiThread { appendLog(line) } }
+        voice.brain.load()
+        Thread {
+            com.nexus.voice.local.ModelStore.ensure(this) { line -> runOnUiThread { appendLog(line) } }
+        }.start()
+        intent?.getStringExtra("cmd")?.let { voice.runText(it) }
+        intent?.getStringExtra("wav")?.let {
+            startForegroundService(Intent(this, WakeWordService::class.java).putExtra("wav", it))
+        }
+        intent?.getStringExtra("dump")?.let {
+            startForegroundService(Intent(this, WakeWordService::class.java).putExtra("dump", it))
+        }
+        intent?.getStringExtra("tcp")?.let {
+            startForegroundService(Intent(this, WakeWordService::class.java).putExtra("tcp", it))
+        }
+
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(
+                buildList {
+                    add(android.Manifest.permission.RECORD_AUDIO)
+                    if (Build.VERSION.SDK_INT >= 33) add(android.Manifest.permission.POST_NOTIFICATIONS)
+                }.toTypedArray(),
+                1,
+            )
+        }
+    }
+
+    private val homeTick = object : Runnable {
+        override fun run() {
+            refreshHome()
+            window.decorView.postDelayed(this, 5000)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        homeTick.run()
+        WakeLog.observe(listener)
+        WakeSignal.listener = { score ->
+            voice.handle()
+        }
+    }
+
+    override fun onPause() {
+        window.decorView.removeCallbacks(homeTick)
+        WakeLog.stop(listener)
+        WakeSignal.listener = null
+        super.onPause()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        intent.getStringExtra("cmd")?.let { voice.runText(it) }
+    }
+
+    override fun onDestroy() {
+        voice.shutdown()
+        super.onDestroy()
+    }
+
+    private fun toggle() {
+        if (listening) {
+            stopService(Intent(this, WakeWordService::class.java))
+            listening = false
+            orb.active = false
+        } else {
+            if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                android.widget.Toast.makeText(this, "sin permiso de micrófono", android.widget.Toast.LENGTH_SHORT).show()
+                return
+            }
+            startForegroundService(Intent(this, WakeWordService::class.java))
+            listening = true
+            orb.active = true
+        }
+    }
+
+    /** Debug only: same path as speech, skips STT so the router can be tested without a mic. */
+    /** Batería, red y notificaciones activas. */
+    private fun refreshHome() {
+        val now = java.util.Date()
+        clock.text = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(now) +
+            "  ·  " +
+            java.text.SimpleDateFormat("EEE d MMM", java.util.Locale.getDefault()).format(now)
+
+        val percent = com.nexus.voice.local.DeviceStatus.battery(this)
+        orb.battery = if (percent >= 0) percent else 0
+        orb.notifs = com.nexus.voice.notify.NotifyStore.snapshot().size
+        orb.cpu = com.nexus.voice.local.SysStats.cpu()
+        orb.ram = com.nexus.voice.local.SysStats.ram(this)
+        orb.disk = com.nexus.voice.local.SysStats.disk()
+        val am = getSystemService(android.media.AudioManager::class.java)
+        orb.media = if (am != null && am.isMusicActive) {
+            am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC).toFloat() /
+                am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        } else {
+            0f
+        }
+    }
+
+    /** Pantalla completa: sin barra de estado ni de navegación, se muestran al deslizar. */
+    private fun immersive() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.setDecorFitsSystemWindows(false)
+            window.insetsController?.apply {
+                hide(android.view.WindowInsets.Type.systemBars())
+                systemBarsBehavior = android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = (
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                    View.SYSTEM_UI_FLAG_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                    View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                )
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) immersive()
+    }
+
+    private fun textInput(): View {
+        val input = EditText(this).apply {
+            hint = "escribe un comando"
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.GRAY)
+            setSingleLine()
+            imeOptions = EditorInfo.IME_ACTION_SEND
+            setOnEditorActionListener { _, _, _ -> sendText(this); true }
+            setOnKeyListener { _, code, event ->
+                if (code == android.view.KeyEvent.KEYCODE_ENTER && event.action == android.view.KeyEvent.ACTION_DOWN) {
+                    sendText(this)
+                    true
+                } else false
+            }
+        }
+        val send = TextView(this).apply {
+            text = "→"
+            textSize = 24f
+            setTextColor(Color.parseColor("#4CE0B3"))
+            setPadding(32, 0, 0, 0)
+            setOnClickListener { sendText(input) }
+        }
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, 24, 0, 0)
+            addView(input, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(send)
+        }
+    }
+
+    private fun sendText(input: EditText) {
+        val text = input.text.toString().trim()
+        if (text.isEmpty()) return
+        input.setText("")
+        voice.runText(text)
+    }
+
+    private fun appendLog(line: String) {
+        android.util.Log.d("Nexus", line)
+        val lines = (logView.text.toString().split("\n") + line).filter { it.isNotBlank() }
+        logView.text = lines.takeLast(8).joinToString("\n")
+    }
+}

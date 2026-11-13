@@ -1,0 +1,229 @@
+package com.nexus.voice.wake
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import com.nexus.voice.BuildConfig
+import android.os.Build
+import android.os.IBinder
+import android.os.Process
+import android.os.VibrationEffect
+import android.os.Vibrator
+import com.nexus.voice.WakeSignal
+import com.nexus.voice.WakeLog
+import com.nexus.voice.local.ModelStore
+
+/** Foreground service that owns the microphone and the detector. */
+class WakeWordService : Service() {
+
+    private var thread: Thread? = null
+    @Volatile private var running = false
+    private var detector: WakeWordDetector? = null
+    private var record: AudioRecord? = null
+    private var dumpUntil = 0L
+    private var dump: java.io.FileOutputStream? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        startForegroundWithNotification()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        intent?.getStringExtra("wav")?.let { replay(it); return START_NOT_STICKY }
+        intent?.getStringExtra("tcp")?.let { startTcp(); return START_STICKY }
+        intent?.getStringExtra("dump")?.let { dumpUntil = System.currentTimeMillis() + 12_000 }
+        if (running) return START_STICKY
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            WakeLog.add("sin permiso de micrófono")
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        running = true
+        thread = Thread { loop() }.apply {
+            name = "wake-audio"
+            start()
+        }
+        return START_STICKY
+    }
+
+    private fun loop() {
+        Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
+        if (!ModelStore.ensure(this) { WakeLog.add(it) }) {
+            running = false
+            return
+        }
+        try {
+            detector = WakeWordDetector(this) { score ->
+                WakeLog.add("despertó (score %.2f)".format(score))
+                vibrate()
+                WakeSignal.emit(score)
+            }
+            val min = AudioRecord.getMinBufferSize(
+                WakeWordDetector.SAMPLE_RATE,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+            )
+            val rec = AudioRecord(
+                MediaRecorder.AudioSource.MIC,
+                WakeWordDetector.SAMPLE_RATE,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+                maxOf(min, WakeWordDetector.CHUNK * 2 * 4),
+            )
+            record = rec
+            rec.startRecording()
+            WakeLog.add("escuchando")
+
+            val buffer = ShortArray(WakeWordDetector.CHUNK)
+            var lastLevel = 0L
+            while (running) {
+                val read = rec.read(buffer, 0, buffer.size)
+                if (read > 0) {
+                    detector?.feed(buffer, read)
+                    com.nexus.voice.local.AudioBus.push(buffer, read)
+                }
+                // debug: dump raw mic PCM so it can be scored offline
+                if (dumpUntil > 0) {
+                    val now = System.currentTimeMillis()
+                    if (now < dumpUntil) {
+                        val out = dump ?: java.io.FileOutputStream(java.io.File(filesDir, "mic.pcm")).also { dump = it }
+                        val bytes = java.nio.ByteBuffer.allocate(read * 2)
+                            .order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                        for (i in 0 until read) bytes.putShort(buffer[i])
+                        out.write(bytes.array())
+                    } else {
+                        dump?.close()
+                        dump = null
+                        dumpUntil = 0
+                        WakeLog.add("dump listo")
+                    }
+                }
+                // proves the host mic is live; silence means macOS denied microphone access
+                val now = System.currentTimeMillis()
+                if (BuildConfig.DEBUG && now - lastLevel > 3000) {
+                    lastLevel = now
+                    android.util.Log.d("Nexus", "mic pico ${buffer.maxOf { kotlin.math.abs(it.toInt()) }}")
+                }
+            }
+            rec.stop()
+            rec.release()
+        } catch (e: Exception) {
+            android.util.Log.e("Nexus", "wake loop falló", e)
+            WakeLog.add("error de audio: $e")
+        } finally {
+            running = false
+            detector?.close()
+            detector = null
+        }
+    }
+
+    /** Debug: run a 16 kHz mono WAV through the detector, no microphone involved. */
+    private fun replay(path: String) {
+        try {
+            val bytes = java.io.File(path).readBytes()
+            val pcm = ShortArray((bytes.size - 44) / 2)
+            java.nio.ByteBuffer.wrap(bytes, 44, bytes.size - 44)
+                .order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(pcm)
+            val detector = WakeWordDetector(this) {}
+            detector.feed(pcm, pcm.size)
+            WakeLog.add("replay max %.3f".format(detector.debugMax))
+            android.util.Log.d("Nexus", "replay max %.3f".format(detector.debugMax))
+            detector.close()
+        } catch (e: Exception) {
+            WakeLog.add("replay falló: $e")
+        }
+        stopSelf()
+    }
+
+    /**
+     * Debug: take 16 kHz mono PCM from a TCP socket instead of the mic.
+     * `adb forward tcp:9999 tcp:9999` then ffmpeg from the host. The emulator's
+     * virtual mic drops most of the audio, this path does not.
+     */
+    private fun startTcp() {
+        if (running) return
+        running = true
+        thread = Thread {
+            if (!ModelStore.ensure(this) { WakeLog.add(it) }) {
+                running = false
+                return@Thread
+            }
+            try {
+                java.net.ServerSocket(9999).use { server ->
+                    WakeLog.add("tcp escuchando 9999")
+                    server.accept().use { socket ->
+                        WakeLog.add("tcp conectado")
+                        val detector = WakeWordDetector(this) { score ->
+                            WakeLog.add("despertó (score %.2f)".format(score))
+                            vibrate()
+                            WakeSignal.emit(score)
+                        }
+                        val pcm = ShortArray(WakeWordDetector.CHUNK)
+                        val bytes = ByteArray(pcm.size * 2)
+                        val input = socket.getInputStream()
+                        while (running) {
+                            var read = 0
+                            while (read < bytes.size) {
+                                val r = input.read(bytes, read, bytes.size - read)
+                                if (r < 0) break
+                                read += r
+                            }
+                            if (read < bytes.size) break
+                            java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                                .asShortBuffer().get(pcm)
+                            detector.feed(pcm, pcm.size)
+                        }
+                        detector.close()
+                        WakeLog.add("tcp fin")
+                    }
+                }
+            } catch (e: Exception) {
+                WakeLog.add("tcp falló: $e")
+            } finally {
+                running = false
+            }
+        }.apply { name = "wake-tcp"; start() }
+    }
+
+    private fun vibrate() {
+        val vibrator = getSystemService(Vibrator::class.java) ?: return
+        if (vibrator.hasVibrator()) {
+            vibrator.vibrate(VibrationEffect.createOneShot(120, VibrationEffect.DEFAULT_AMPLITUDE))
+        }
+    }
+
+    private fun startForegroundWithNotification() {
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            manager.createNotificationChannel(
+                NotificationChannel("wake", "Escucha", NotificationManager.IMPORTANCE_MIN)
+            )
+        }
+        val notification = Notification.Builder(this, "wake")
+            .setContentTitle("Nexus")
+            .setContentText("Escuchando la palabra de activación")
+            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .build()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(1, notification, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+        } else {
+            startForeground(1, notification)
+        }
+    }
+
+    override fun onDestroy() {
+        running = false
+        thread?.join(500)
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        super.onDestroy()
+    }
+}

@@ -1,0 +1,15 @@
+local.properties
+.gradle/
+build/
+app/build/
+.idea/
+*.iml
+.DS_Store
+.kotlin/
+.venv/
+models/
+third_party/
+out/
+*.log
+.cxx/
+app/.cxx/
