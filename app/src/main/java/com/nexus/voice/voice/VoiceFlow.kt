@@ -35,6 +35,7 @@ class VoiceFlow(private val context: Context) {
     private val main = Handler(Looper.getMainLooper())
     private val localActions = LocalActions(context)
     private val tools = Tools(context)
+    private val piper = PiperTts(context)
     val brain = LocalBrain(context)
     private var recognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
@@ -45,6 +46,8 @@ class VoiceFlow(private val context: Context) {
     private var sessionDone: ((String?) -> Unit)? = null
 
     init {
+        piper.onLine = { line -> onLine(line) }
+        piper.load()
         tts = TextToSpeech(context.applicationContext) { status ->
             ttsReady = status == TextToSpeech.SUCCESS
             if (ttsReady) {
@@ -75,6 +78,7 @@ class VoiceFlow(private val context: Context) {
         busy = true
         com.nexus.voice.local.AgentBusy.working = true
         sentence.setLength(0)
+        piper.stop()
         onFlowStart()
         listen { text -> if (text != null) ask(text) else finish() }
     }
@@ -85,6 +89,7 @@ class VoiceFlow(private val context: Context) {
         busy = true
         com.nexus.voice.local.AgentBusy.working = true
         sentence.setLength(0)
+        piper.stop()
         onFlowStart()
         ask(text)
     }
@@ -255,6 +260,11 @@ class VoiceFlow(private val context: Context) {
         val clean = text.trim()
         if (clean.isEmpty()) return
         onLine("nexus: $clean")
+        if (piper.ready) {
+            speaking++
+            if (piper.speak(clean) { main.post { spoken() } }) return
+            speaking = (speaking - 1).coerceAtLeast(0)
+        }
         if (ttsReady) {
             speaking++
             if (tts?.speak(clean, TextToSpeech.QUEUE_ADD, null, clean.hashCode().toString()) ==
@@ -286,8 +296,14 @@ class VoiceFlow(private val context: Context) {
         maybeFlowEnd()
     }
 
+    /** Mide la voz propia en el teléfono; los resultados se muestran en pantalla. */
+    fun benchTts(phrases: List<String>, onResult: (List<String>) -> Unit) {
+        piper.bench(phrases, onResult)
+    }
+
     fun shutdown() {
         stopListening()
+        piper.close()
         brain.close()
         tts?.stop()
         tts?.shutdown()

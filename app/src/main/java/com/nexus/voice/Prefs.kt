@@ -10,4 +10,8 @@ object Prefs {
     /** Intención del usuario: la escucha de la palabra de activación debe estar activa. */
     fun listening(c: Context) = sp(c).getBoolean("listening", true)
     fun setListening(c: Context, on: Boolean) = sp(c).edit().putBoolean("listening", on).apply()
+
+    /** Una sola vez por versión: mide la voz propia en este teléfono. */
+    fun benchDone(c: Context) = sp(c).getBoolean("bench_tts", false)
+    fun setBenchDone(c: Context) = sp(c).edit().putBoolean("bench_tts", true).apply()
 }

@@ -116,6 +116,14 @@ class MainActivity : Activity() {
             startForegroundService(Intent(this, WakeWordService::class.java).putExtra("tcp", it))
         }
 
+        intent?.getStringExtra("bench")?.let { what ->
+            if (what == "tts") benchTts()
+        }
+        if (!Prefs.benchDone(this)) {
+            Prefs.setBenchDone(this)
+            benchTts()
+        }
+
         if (!Prefs.onboarded(this)) {
             startActivity(Intent(this, com.nexus.voice.onboarding.OnboardingActivity::class.java))
         } else if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
@@ -197,6 +205,16 @@ class MainActivity : Activity() {
         stopService(Intent(this, WakeWordService::class.java))
         listening = false
         orb.active = false
+    }
+
+    /** Banco de pruebas de la voz propia: carga, RTF y primer trozo. */
+    private fun benchTts() {
+        val phrases = listOf(
+            "Listo, abrí WhatsApp.",
+            "El mensaje ya se envió a mamá, y la batería está en sesenta y dos por ciento.",
+            "No encontré un contacto con ese nombre. Si quieres, dime el número completo y lo intento otra vez, o puedo buscar la aplicación en la lista de instaladas.",
+        )
+        voice.benchTts(phrases) { lines -> runOnUiThread { lines.forEach { appendLog(it) } } }
     }
 
     /** Debug only: same path as speech, skips STT so the router can be tested without a mic. */
