@@ -1,18 +1,21 @@
 package com.nexus.voice.local
 
 import android.content.Context
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * Local FunctionGemma 270M router (GGUF via llama.cpp) with grammar-constrained output:
- * the model can only emit one of the four tool JSON objects, so parsing never guesses.
+ * Router local. En el teléfono (arm64) usa Needle 2, un modelo de 45M de sólo
+ * tool calling incrustado en la librería: si no está seguro devuelve una lista
+ * vacía y la petición se escala a la nube. En el emulador (x86_64) sigue usando
+ * FunctionGemma 270M vía llama.cpp.
  */
 class LocalBrain(private val context: Context) {
 
-    /** [tool] is null when the model does not know what to do: escalate. */
+    /** [tool] es null cuando no sabe qué hacer: escalar. */
     data class Decision(val tool: String?, val args: String) {
         val escalate: Boolean get() = tool == null || tool == CLOUD
     }
@@ -21,13 +24,13 @@ class LocalBrain(private val context: Context) {
     private val handle = AtomicReference(0L)
     private val worker = Executors.newSingleThreadExecutor()
     private val grammar: String by lazy { context.assets.open(GRAMMAR_FILE).bufferedReader().use { it.readText() } }
+    private val useNeedle = Needle.available
 
     var status: (String) -> Unit = {}
 
-    val installed: Boolean get() = file.exists()
-    val ready: Boolean get() = handle.get() != 0L
+    val installed: Boolean get() = useNeedle || file.exists()
+    val ready: Boolean get() = useNeedle || handle.get() != 0L
 
-    /** Loads in the background; llama.cpp takes well under a second. */
     fun load() {
         if (!installed) {
             status("sin modelo local (apps y linterna funcionan igual)")
@@ -35,6 +38,16 @@ class LocalBrain(private val context: Context) {
         }
         worker.execute {
             val started = System.currentTimeMillis()
+            if (useNeedle) {
+                val rc = try {
+                    Needle.nativeInit(TOOLS)
+                } catch (t: Throwable) {
+                    status("needle falló: ${t.message}")
+                    -1
+                }
+                if (rc >= 0) status("router needle listo en ${System.currentTimeMillis() - started} ms")
+                return@execute
+            }
             val h = try {
                 Llama.nativeLoad(file.absolutePath, THREADS)
             } catch (t: Throwable) {
@@ -49,34 +62,46 @@ class LocalBrain(private val context: Context) {
     }
 
     fun route(text: String, onDecision: (Decision) -> Unit) {
-        val h = handle.get()
-        if (h == 0L) {
+        if (!ready) {
             onDecision(Decision(null, ""))
             return
         }
         worker.execute {
             val started = System.currentTimeMillis()
             val decision = try {
-                parse(Llama.nativeGenerate(h, prompt(text), grammar, MAX_TOKENS))
+                parse(if (useNeedle) Needle.nativeComplete(text, MAX_TOKENS) else Llama.nativeGenerate(handle.get(), prompt(text), grammar, MAX_TOKENS))
             } catch (t: Throwable) {
                 status("router falló: ${t.message}")
                 Decision(null, "")
             }
             onDecision(decision)
-            status("router: ${decision.tool ?: "sin tool"} en ${System.currentTimeMillis() - started} ms")
+            status("router: ${decision.tool ?: "escalar"} en ${System.currentTimeMillis() - started} ms")
         }
     }
 
     fun close() {
+        if (useNeedle) {
+            Needle.nativeReset()
+            worker.shutdown()
+            return
+        }
         val h = handle.getAndSet(0L)
         if (h != 0L) Llama.nativeFree(h)
         worker.shutdown()
     }
 
+    /** Acepta la respuesta de Needle (`function_calls`) y la de llama.cpp (`tool`). */
     private fun parse(raw: String): Decision = try {
         val json = JSONObject(raw.trim())
-        val tool = json.optString("tool").ifBlank { null }
-        Decision(tool, json.optJSONObject("args")?.toString() ?: "{}")
+        val calls = json.optJSONArray("function_calls")
+        when {
+            calls != null && calls.length() > 0 -> {
+                val call = calls.getJSONObject(0)
+                Decision(call.optString("name").ifBlank { null }, call.optJSONObject("arguments")?.toString() ?: "{}")
+            }
+            calls != null -> Decision(null, "")
+            else -> Decision(json.optString("tool").ifBlank { null }, json.optJSONObject("args")?.toString() ?: "{}")
+        }
     } catch (e: Exception) {
         Decision(null, "")
     }
@@ -90,10 +115,36 @@ class LocalBrain(private val context: Context) {
         const val GRAMMAR_FILE = "router.gbnf"
         const val CLOUD = "cloud"
         private const val THREADS = 4
-        private const val MAX_TOKENS = 64
+        private const val MAX_TOKENS = 128
 
-        // Same text as training/eval.py: ES + EN, so a Spanish command and an English one
-        // land on the same tools.
+        // Las tres acciones locales. Escalar a la nube = lista de llamadas vacía.
+        private val TOOLS = JSONArray()
+            .put(
+                JSONObject()
+                    .put("name", "open_app")
+                    .put("description", "Open an installed Android app by name.")
+                    .put("parameters", JSONObject()
+                        .put("type", "object")
+                        .put("properties", JSONObject().put("name", JSONObject().put("type", "string")))
+                        .put("required", JSONArray().put("name"))),
+            )
+            .put(
+                JSONObject()
+                    .put("name", "flashlight")
+                    .put("description", "Turn the phone flashlight on or off.")
+                    .put("parameters", JSONObject()
+                        .put("type", "object")
+                        .put("properties", JSONObject().put("on", JSONObject().put("type", "boolean")))
+                        .put("required", JSONArray().put("on"))),
+            )
+            .put(
+                JSONObject()
+                    .put("name", "take_photo")
+                    .put("description", "Take a photo with the camera.")
+                    .put("parameters", JSONObject().put("type", "object").put("properties", JSONObject())),
+            )
+            .toString()
+
         private const val SYSTEM =
             "Eres el router de un launcher de Android. Responde con un solo objeto JSON " +
                 "compacto y nada más. Herramientas: open_app (abre una app instalada), " +
