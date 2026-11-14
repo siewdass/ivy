@@ -80,14 +80,31 @@ class WakeWordService : Service() {
                 maxOf(min, WakeWordDetector.CHUNK * 2 * 4),
             )
             record = rec
+            if (rec.state != AudioRecord.STATE_INITIALIZED) {
+                WakeLog.add("micrófono no disponible (estado ${rec.state})")
+                running = false
+                rec.release()
+                return
+            }
             rec.startRecording()
+            if (rec.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                WakeLog.add("el micrófono no arrancó (${rec.recordingState})")
+                running = false
+                rec.release()
+                return
+            }
             WakeLog.add("escuchando")
 
             val buffer = ShortArray(WakeWordDetector.CHUNK)
             var lastLevel = 0L
+            var silentReads = 0
             while (running) {
                 val read = rec.read(buffer, 0, buffer.size)
-                if (read > 0) {
+                if (read <= 0) {
+                    silentReads++
+                    if (silentReads == 50) WakeLog.add("el micrófono no entrega audio ($read)")
+                } else {
+                    silentReads = 0
                     detector?.feed(buffer, read)
                     com.nexus.voice.local.AudioBus.push(buffer, read)
                 }
@@ -209,8 +226,8 @@ class WakeWordService : Service() {
             )
         }
         val notification = Notification.Builder(this, "wake")
-            .setContentTitle("Nexus")
-            .setContentText("Escuchando la palabra de activación")
+            .setContentTitle("Ivy")
+            .setContentText("Escuchando \"ivy\"")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .build()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
