@@ -17,8 +17,8 @@ android {
         applicationId = "com.ivy.launcher"
         minSdk = 26
         targetSdk = 36
-        versionCode = 5
-        versionName = "0.5"
+        versionCode = 6
+        versionName = "0.6"
 
         ndkVersion = "27.3.13750724"
         externalNativeBuild { cmake { arguments += "-DCMAKE_BUILD_TYPE=Release" } }
@@ -48,7 +48,10 @@ android {
         }
         release {
             ndk { abiFilters += "arm64-v8a" }
-            buildConfigField("String", "LLM_KEY", "\"\"")
+            // la clave de nube solo entra en release si se pide a propósito en local.properties
+            val releaseKey = if (localProps.getProperty("IVY_RELEASE_KEY", "false") == "true")
+                localProps.getProperty("DEEPSEEK_KEY", "") else ""
+            buildConfigField("String", "LLM_KEY", "\"$releaseKey\"")
             buildConfigField("String", "MODEL_BASE_URL", "\"\"")
             // los modelos del APK son los buenos en release
             if (localProps.getProperty("IVY_STORE") != null) signingConfig = signingConfigs.getByName("release")
