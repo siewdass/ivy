@@ -85,24 +85,8 @@ class LocalActions(private val context: Context) {
     /** Cambiar ajustes del sistema exige un permiso especial que el usuario concede a mano. */
     fun canChangeSettings(): Boolean = android.provider.Settings.System.canWrite(context)
 
-    fun requestSettingsPermission() {
-        try {
-            context.startActivity(
-                Intent(
-                    android.provider.Settings.ACTION_MANAGE_WRITE_SETTINGS,
-                    android.net.Uri.parse("package:${context.packageName}"),
-                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            )
-        } catch (e: Exception) {
-            context.startActivity(Intent(android.provider.Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        }
-    }
-
     fun rotation(on: Boolean): String {
-        if (!canChangeSettings()) {
-            requestSettingsPermission()
-            return "necesito permiso para cambiar ajustes; dámelo en la pantalla que abrí"
-        }
+        if (!canChangeSettings()) return PermissionAsk.askSettings(context)
         return try {
             android.provider.Settings.System.putInt(
                 context.contentResolver,
