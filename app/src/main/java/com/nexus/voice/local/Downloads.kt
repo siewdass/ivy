@@ -15,9 +15,11 @@ object Downloads {
 
     private const val MARKER = ".ok"
 
-    /** true si el paquete ya está descomprimido. */
+    /** true si el paquete ya está descomprimido. dir vacío = files/ (wake). */
     fun ready(context: Context, dir: String): Boolean =
-        File(File(context.filesDir, dir), MARKER).exists()
+        File(if (dir.isEmpty()) context.filesDir else File(context.filesDir, dir), marker(dir)).exists()
+
+    private fun marker(dir: String) = if (dir.isEmpty()) ".wake-ok" else MARKER
 
     fun zip(context: Context, file: String, dir: String, onLine: (String) -> Unit): Boolean {
         if (ready(context, dir)) return true
@@ -26,13 +28,13 @@ object Downloads {
             onLine("sin servidor de modelos: falta $file")
             return false
         }
-        val target = File(context.filesDir, dir)
+        val target = if (dir.isEmpty()) context.filesDir else File(context.filesDir, dir)
         val temp = File(context.cacheDir, file)
         return try {
             download("$base/$file", temp, onLine)
             unzip(temp, target)
             temp.delete()
-            File(target, MARKER).writeText("ok")
+            File(target, marker(dir)).writeText("ok")
             onLine("$file listo")
             true
         } catch (e: Exception) {
