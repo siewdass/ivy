@@ -28,6 +28,20 @@ Medido con las 18 frases de `training/eval.py`:
 | Needle 2 (45M, 2 bits) | 14 MB | 16/18 | 29 ms |
 | Needle 3 (121M) | 33.7 MB | 14/18 | 26 ms |
 
+Con 18 frases el margen es ruido, así que también se midió una muestra aleatoria
+de 300 casos de `training/dataset.jsonl` (distribución real de comandos):
+
+| modelo | español | inglés | cloud (escalar) | linterna | abrir app | foto | latencia |
+|---|---|---|---|---|---|---|---|
+| Needle 2 | 88% | 91% | 85% | 97% | 88% | 91% | 27 ms |
+| Needle 3 | 71% | 83% | 51% | 100% | 87% | 88% | 23 ms |
+
+Needle 3 falla sobre todo en `cloud`: sólo escala bien la mitad de las veces, e
+inventa una llamada en el resto (encender la linterna cuando preguntas "cómo se
+dice gracias"). Como el escalado es la puerta a DeepSeek, ese 51% lo descalifica.
+Needle 2 gana con 14 MB y sin haber visto este dataset. Gemma no entra en la
+comparación: entrenó con él, así que su puntaje sería tramposo.
+
 Fallos compartidos: `"quiero ver mis fotos"` se rutea a `take_photo` en los tres.
 Propio de Needle 2: `"oye nexus lanza spotify"` devuelve `name: "Lanza Spotify"`
 (mete el verbo en el argumento). Propios de Needle 3: `"mándale un whatsapp a
