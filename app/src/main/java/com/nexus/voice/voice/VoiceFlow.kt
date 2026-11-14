@@ -53,7 +53,7 @@ class VoiceFlow(private val context: Context) {
         localStt.hotwords = { appWords() }
         // nada pesado en el APK: primero se descarga, después se carga
         Thread {
-            if (com.nexus.voice.local.Downloads.zip(context, "piper-es.zip", "piper", onLine)) piper.load()
+            if (com.nexus.voice.local.Downloads.zip(context, "tts-es.zip", "tts", onLine)) piper.load()
             if (com.nexus.voice.local.Downloads.zip(context, "stt-es.zip", "stt", onLine)) localStt.load()
         }.start()
     }
@@ -318,7 +318,13 @@ class VoiceFlow(private val context: Context) {
         piper.bench(phrases, onResult)
     }
 
-    fun benchStt(onResult: (List<String>) -> Unit) = localStt.bench(onResult)
+    fun benchStt(onResult: (List<String>) -> Unit) {
+        Thread {
+            val deadline = System.currentTimeMillis() + 40_000
+            while (!localStt.ready && System.currentTimeMillis() < deadline) Thread.sleep(200)
+            localStt.bench(onResult)
+        }.start()
+    }
 
     fun shutdown() {
         stopListening()

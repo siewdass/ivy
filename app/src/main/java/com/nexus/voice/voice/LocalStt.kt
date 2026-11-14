@@ -145,9 +145,13 @@ class LocalStt(private val context: Context) {
             }
             val out = mutableListOf<String>()
             for (i in 0 until 3) {
-                val pcm = readWavAsset("stt-sample-$i.wav") ?: continue
+                val pcm = try { readWavAsset("stt-sample-$i.wav") } catch (t: Throwable) { null }
+                if (pcm == null) {
+                    out.add("no pude leer stt-sample-$i.wav")
+                    continue
+                }
                 val t0 = System.nanoTime()
-                val stream = engine.createStream("")
+                val stream = engine.createStream(hotwords())
                 stream.acceptWaveform(pcm.second, pcm.first)
                 stream.inputFinished()
                 while (engine.isReady(stream)) engine.decode(stream)

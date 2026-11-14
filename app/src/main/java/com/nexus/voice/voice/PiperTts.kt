@@ -27,7 +27,7 @@ class PiperTts(private val context: Context) {
     private var engine: OfflineTts? = null
     private var track: AudioTrack? = null
     @Volatile private var cancelled = false
-    private val dir: File get() = File(context.filesDir, "piper")
+    private val dir: File get() = File(context.filesDir, "tts")
 
     fun load() {
         worker.execute {
