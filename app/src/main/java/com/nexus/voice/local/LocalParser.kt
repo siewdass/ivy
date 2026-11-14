@@ -7,6 +7,7 @@ sealed interface LocalCommand {
     data object Photo : LocalCommand
     data object Notifications : LocalCommand
     data object Status : LocalCommand
+    data class Rotation(val on: Boolean) : LocalCommand
 }
 
 object LocalParser {
@@ -43,6 +44,13 @@ object LocalParser {
         if (TORCH_VERBS.any { t.contains(it) } && (t.contains("linterna") || t.contains("flash"))) {
             val off = listOf("apaga", "desactiva", "quita").any { t.contains(it) }
             return LocalCommand.Torch(!off)
+        }
+
+        if ((t.contains("rotacion") || t.contains("rotation")) &&
+            (TORCH_VERBS.any { t.contains(it) } || t.contains("bloquea") || t.contains("desbloquea") || t.contains("fija"))
+        ) {
+            val off = !t.contains("desbloquea") && listOf("apaga", "desactiva", "quita", "bloquea", "fija", "off").any { t.contains(it) }
+            return LocalCommand.Rotation(!off)
         }
 
         if (NOTIFICATIONS.any { t.contains(it) }) return LocalCommand.Notifications

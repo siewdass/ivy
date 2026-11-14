@@ -16,6 +16,7 @@ class LocalActions(private val context: Context) {
         is LocalCommand.Photo -> photo()
         is LocalCommand.Notifications -> com.nexus.voice.notify.NotifyStore.summary()
         is LocalCommand.Status -> DeviceStatus.spoken(context)
+        is LocalCommand.Rotation -> rotation(cmd.on)
     }
 
     /** shortcut: camera app opens with the shutter ready, the user still taps it (no silent capture). */
@@ -79,6 +80,39 @@ class LocalActions(private val context: Context) {
             ?: return "no puedo abrir ${best.first}"
         context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         return "abriendo ${best.first}"
+    }
+
+    /** Cambiar ajustes del sistema exige un permiso especial que el usuario concede a mano. */
+    fun canChangeSettings(): Boolean = android.provider.Settings.System.canWrite(context)
+
+    fun requestSettingsPermission() {
+        try {
+            context.startActivity(
+                Intent(
+                    android.provider.Settings.ACTION_MANAGE_WRITE_SETTINGS,
+                    android.net.Uri.parse("package:${context.packageName}"),
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        } catch (e: Exception) {
+            context.startActivity(Intent(android.provider.Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
+
+    fun rotation(on: Boolean): String {
+        if (!canChangeSettings()) {
+            requestSettingsPermission()
+            return "necesito permiso para cambiar ajustes; dámelo en la pantalla que abrí"
+        }
+        return try {
+            android.provider.Settings.System.putInt(
+                context.contentResolver,
+                android.provider.Settings.System.ACCELEROMETER_ROTATION,
+                if (on) 1 else 0,
+            )
+            if (on) "rotación automática encendida" else "rotación automática apagada"
+        } catch (e: Exception) {
+            "no pude cambiar la rotación"
+        }
     }
 
     fun torch(on: Boolean): String {

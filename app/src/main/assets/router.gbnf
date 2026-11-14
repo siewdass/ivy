@@ -1,6 +1,7 @@
-root ::= open | flash | photo | cloud
+root ::= open | flash | rotate | photo | cloud
 open ::= "{\"tool\":\"open_app\",\"args\":{\"name\":\"" str "\"}}"
 flash ::= "{\"tool\":\"flashlight\",\"args\":{\"on\":" bool "}}"
+rotate ::= "{\"tool\":\"set_rotation\",\"args\":{\"on\":" bool "}}"
 photo ::= "{\"tool\":\"take_photo\",\"args\":{}}"
 cloud ::= "{\"tool\":\"cloud\",\"args\":{\"request\":\"" str "\"}}"
 bool ::= "true" | "false"

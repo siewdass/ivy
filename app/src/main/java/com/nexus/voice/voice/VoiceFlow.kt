@@ -194,6 +194,12 @@ class VoiceFlow(private val context: Context) {
                 finish()
             }
 
+            decision.tool == "set_rotation" -> {
+                val on = arg(decision.args, "on")?.toBooleanStrictOrNull() ?: true
+                speak(localActions.rotation(on))
+                finish()
+            }
+
             decision.tool == "take_photo" -> {
                 speak(localActions.photo())
                 finish()

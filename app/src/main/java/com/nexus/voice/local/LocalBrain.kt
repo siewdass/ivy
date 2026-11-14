@@ -139,6 +139,15 @@ class LocalBrain(private val context: Context) {
             )
             .put(
                 JSONObject()
+                    .put("name", "set_rotation")
+                    .put("description", "Turn automatic screen rotation on or off.")
+                    .put("parameters", JSONObject()
+                        .put("type", "object")
+                        .put("properties", JSONObject().put("on", JSONObject().put("type", "boolean")))
+                        .put("required", JSONArray().put("on"))),
+            )
+            .put(
+                JSONObject()
                     .put("name", "take_photo")
                     .put("description", "Take a photo with the camera.")
                     .put("parameters", JSONObject().put("type", "object").put("properties", JSONObject())),
@@ -148,7 +157,7 @@ class LocalBrain(private val context: Context) {
         private const val SYSTEM =
             "Eres el router de un launcher de Android. Responde con un solo objeto JSON " +
                 "compacto y nada más. Herramientas: open_app (abre una app instalada), " +
-                "flashlight (enciende o apaga la linterna), take_photo (toma una foto), " +
+                "flashlight (enciende o apaga la linterna), set_rotation (activa o desactiva la rotación automática), take_photo (toma una foto), " +
                 "cloud (todo lo demás: mensajes, llamadas, preguntas, internet, ajustes)." +
                 " / You are an Android launcher router. Reply with one compact JSON object only."
     }

@@ -177,6 +177,22 @@ class OnboardingActivity : Activity() {
             }
         })
 
+        val writeSettings = android.provider.Settings.System.canWrite(this)
+        box.addView(permRow(
+            "Cambiar ajustes",
+            "Para la rotación automática. El sistema pide confirmarlo en la pantalla siguiente.",
+            writeSettings,
+        ) {
+            try {
+                startActivity(Intent(
+                    Settings.ACTION_MANAGE_WRITE_SETTINGS,
+                    android.net.Uri.parse("package:$packageName"),
+                ))
+            } catch (e: Exception) {
+                startActivity(Intent(Settings.ACTION_SETTINGS))
+            }
+        })
+
         val launcher = isDefaultLauncher()
         box.addView(permRow("Pantalla de inicio", "Ivy reemplaza el launcher. Vuelves al sistema cuando quieras.", launcher) {
             if (Build.VERSION.SDK_INT >= 29) {
