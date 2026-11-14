@@ -31,11 +31,13 @@ class VoiceFlow(private val context: Context) {
     private var speaking = 0
     private var flowEnded = false
     private var lastText = ""
+    private var cachedWords: String? = null
 
     private val main = Handler(Looper.getMainLooper())
     private val localActions = LocalActions(context)
     private val tools = Tools(context)
     private val piper = PiperTts(context)
+    private val localStt = LocalStt(context)
     val brain = LocalBrain(context)
     private var recognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
@@ -48,6 +50,9 @@ class VoiceFlow(private val context: Context) {
     init {
         piper.onLine = { line -> onLine(line) }
         piper.load()
+        localStt.onLine = { line -> onLine(line) }
+        localStt.hotwords = { appWords() }
+        localStt.load()
         tts = TextToSpeech(context.applicationContext) { status ->
             ttsReady = status == TextToSpeech.SUCCESS
             if (ttsReady) {
@@ -95,6 +100,17 @@ class VoiceFlow(private val context: Context) {
     }
 
     private fun listen(onText: (String?) -> Unit) {
+        if (localStt.ready) {
+            stopListening()
+            sessionDone = onText
+            onLine("escuchando…")
+            localStt.listen(
+                onPartial = { t -> main.post { onLine("tú: $t") } },
+                onFinal = { t -> main.post { complete(t.ifBlank { null }) } },
+                onError = { e -> main.post { onLine(e); complete(null) } },
+            )
+            return
+        }
         main.post {
             stopListening()
             val rec = SpeechRecognizer.createSpeechRecognizer(context)
@@ -161,7 +177,27 @@ class VoiceFlow(private val context: Context) {
         done(text)
     }
 
+    /** Sesga el reconocimiento con los nombres de apps instaladas. */
+    private fun appWords(): String = cachedWords ?: run {
+        val words = try {
+            val pm = context.packageManager
+            val intent = android.content.Intent(android.content.Intent.ACTION_MAIN)
+                .addCategory(android.content.Intent.CATEGORY_LAUNCHER)
+            pm.queryIntentActivities(intent, 0)
+                .mapNotNull { it.loadLabel(pm)?.toString()?.lowercase() }
+                .filter { it.length in 3..20 }
+                .distinct()
+                .take(60)
+        } catch (e: Exception) {
+            emptyList()
+        }
+        val line = (listOf("ivy", "whatsapp", "spotify", "youtube") + words).joinToString(" ")
+        cachedWords = line
+        line
+    }
+
     private fun stopListening() {
+        localStt.stop()
         silenceTimer?.let { main.removeCallbacks(it) }
         silenceTimer = null
         recognizer?.destroy()
@@ -301,9 +337,12 @@ class VoiceFlow(private val context: Context) {
         piper.bench(phrases, onResult)
     }
 
+    fun benchStt(onResult: (List<String>) -> Unit) = localStt.bench(onResult)
+
     fun shutdown() {
         stopListening()
         piper.close()
+        localStt.close()
         brain.close()
         tts?.stop()
         tts?.shutdown()

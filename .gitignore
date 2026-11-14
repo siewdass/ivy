@@ -13,3 +13,4 @@ out/
 *.log
 .cxx/
 app/.cxx/
+app/src/main/assets/stt/

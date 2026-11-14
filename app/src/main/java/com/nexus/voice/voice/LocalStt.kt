@@ -1,0 +1,209 @@
+package com.nexus.voice.voice
+
+import android.content.Context
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import com.k2fsa.sherpa.onnx.EndpointConfig
+import com.k2fsa.sherpa.onnx.FeatureConfig
+import com.k2fsa.sherpa.onnx.OnlineModelConfig
+import com.k2fsa.sherpa.onnx.OnlineRecognizer
+import com.k2fsa.sherpa.onnx.OnlineRecognizerConfig
+import com.k2fsa.sherpa.onnx.OnlineTransducerModelConfig
+import java.io.File
+import java.util.concurrent.Executors
+
+/**
+ * Oído propio: zipformer español de sherpa-onnx, en streaming con resultados
+ * parciales. Sustituye al SpeechRecognizer del sistema cuando está cargado.
+ */
+class LocalStt(private val context: Context) {
+
+    @Volatile var ready = false
+        private set
+
+    /** Nombres que conviene sesgar: apps instaladas, "ivy", etc. */
+    var hotwords: () -> String = { "" }
+
+    var onLine: (String) -> Unit = {}
+
+    private val worker = Executors.newSingleThreadExecutor()
+    private var rec: OnlineRecognizer? = null
+    private val dir: File get() = File(context.filesDir, "stt")
+
+    @Volatile private var listening = false
+
+    fun load() {
+        worker.execute {
+            val t0 = System.currentTimeMillis()
+            try {
+                copyAssets()
+                rec = OnlineRecognizer(
+                    assetManager = null,
+                    config = OnlineRecognizerConfig(
+                        featConfig = FeatureConfig(sampleRate = 16000, featureDim = 80),
+                        modelConfig = OnlineModelConfig(
+                            transducer = OnlineTransducerModelConfig(
+                                encoder = File(dir, "encoder.onnx").absolutePath,
+                                decoder = File(dir, "decoder.onnx").absolutePath,
+                                joiner = File(dir, "joiner.onnx").absolutePath,
+                            ),
+                            tokens = File(dir, "tokens.txt").absolutePath,
+                            numThreads = 2,
+                        ),
+                        endpointConfig = EndpointConfig(),
+                        enableEndpoint = true,
+                    ),
+                )
+                ready = true
+                onLine("oído propio listo en ${System.currentTimeMillis() - t0} ms")
+            } catch (t: Throwable) {
+                onLine("oído propio falló: ${t.message}")
+            }
+        }
+    }
+
+    /** Escucha hasta que haya endpoint o silencio; entrega parciales y el texto final. */
+    fun listen(onPartial: (String) -> Unit, onFinal: (String) -> Unit, onError: (String) -> Unit) {
+        val engine = rec ?: run { onError("sin oído propio"); return }
+        if (listening) return
+        listening = true
+        Thread({
+            var mic: AudioRecord? = null
+            try {
+                val stream = engine.createStream(hotwords())
+                val min = AudioRecord.getMinBufferSize(
+                    16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
+                )
+                mic = AudioRecord(
+                    MediaRecorder.AudioSource.VOICE_RECOGNITION, 16000,
+                    AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
+                    maxOf(min, 16000 * 2),
+                )
+                if (mic.state != AudioRecord.STATE_INITIALIZED) {
+                    onError("micrófono no disponible")
+                    return@Thread
+                }
+                mic.startRecording()
+                val buf = ShortArray(1600) // 100 ms
+                val started = System.currentTimeMillis()
+                var lastText = ""
+                var lastVoice = started
+                while (listening) {
+                    if (System.currentTimeMillis() - started > 12000) break
+                    val read = mic.read(buf, 0, buf.size)
+                    if (read <= 0) {
+                        Thread.sleep(20)
+                        continue
+                    }
+                    val samples = FloatArray(read) { buf[it] / 32768f }
+                    if (samples.any { kotlin.math.abs(it) > 0.02f }) lastVoice = System.currentTimeMillis()
+                    stream.acceptWaveform(samples, 16000)
+                    while (engine.isReady(stream)) engine.decode(stream)
+                    val text = engine.getResult(stream).text
+                    if (text != lastText) {
+                        lastText = text
+                        onPartial(text)
+                    }
+                    val silentFor = System.currentTimeMillis() - lastVoice
+                    if (engine.isEndpoint(stream) || silentFor > 2500) break
+                }
+                mic.stop()
+                runCatching { stream.release() }
+                onFinal(lastText.trim())
+            } catch (t: Throwable) {
+                onError("oído propio: ${t.message}")
+            } finally {
+                runCatching { mic?.release() }
+                listening = false
+            }
+        }, "ivy-stt").start()
+    }
+
+    fun stop() {
+        listening = false
+    }
+
+    fun close() {
+        stop()
+        rec?.release()
+        rec = null
+        ready = false
+        worker.shutdown()
+    }
+
+    /** Banco: reconoce tres wav incluidos, mide tiempo y devuelve las líneas. */
+    fun bench(onResult: (List<String>) -> Unit) {
+        worker.execute {
+            val engine = rec
+            if (engine == null) {
+                onResult(listOf("oído propio no cargado"))
+                return@execute
+            }
+            val out = mutableListOf<String>()
+            for (i in 0 until 3) {
+                val pcm = readWavAsset("stt-sample-$i.wav") ?: continue
+                val t0 = System.nanoTime()
+                val stream = engine.createStream("")
+                stream.acceptWaveform(pcm.second, pcm.first)
+                stream.inputFinished()
+                while (engine.isReady(stream)) engine.decode(stream)
+                val text = engine.getResult(stream).text
+                val dt = (System.nanoTime() - t0) / 1e9
+                val dur = pcm.second.size.toFloat() / pcm.first
+                out.add("${"%.1f".format(dur)} s · %.2f s · RTF %.2f · %s".format(dt, dt / dur, text))
+                stream.release()
+            }
+            onResult(out)
+        }
+    }
+
+    /** wav PCM16 mono 16 kHz; devuelve (sampleRate, samples) */
+    private fun readWavAsset(name: String): Pair<Int, FloatArray>? = try {
+        context.assets.open(name).use { input ->
+            val bytes = input.readBytes()
+            var pos = 12
+            var rate = 16000
+            while (pos + 8 <= bytes.size) {
+                val id = String(bytes, pos, 4, Charsets.US_ASCII)
+                val size = (bytes[pos + 4].toInt() and 0xff) or
+                    ((bytes[pos + 5].toInt() and 0xff) shl 8) or
+                    ((bytes[pos + 6].toInt() and 0xff) shl 16) or
+                    ((bytes[pos + 7].toInt() and 0xff) shl 24)
+                if (id == "fmt ") {
+                    rate = (bytes[pos + 12].toInt() and 0xff) or
+                        ((bytes[pos + 13].toInt() and 0xff) shl 8) or
+                        ((bytes[pos + 14].toInt() and 0xff) shl 16) or
+                        ((bytes[pos + 15].toInt() and 0xff) shl 24)
+                }
+                if (id == "data") {
+                    val n = minOf(size, bytes.size - pos - 8) / 2
+                    val samples = FloatArray(n) {
+                        val lo = bytes[pos + 8 + it * 2].toInt() and 0xff
+                        val hi = bytes[pos + 9 + it * 2].toInt()
+                        ((hi shl 8) or lo) / 32768f
+                    }
+                    val tail = FloatArray(rate) // 1 s de silencio para cerrar la frase
+                    return rate to (samples + tail)
+                }
+                pos += 8 + size + (size and 1)
+            }
+        }
+        null
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun copyAssets() {
+        val encoder = File(dir, "encoder.onnx")
+        if (encoder.exists() && File(dir, "decoder.onnx").exists() &&
+            File(dir, "joiner.onnx").exists() && File(dir, "tokens.txt").exists()
+        ) return
+        dir.mkdirs()
+        for (name in listOf("encoder.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt")) {
+            context.assets.open("stt/$name").use { input ->
+                File(dir, name).outputStream().use { input.copyTo(it) }
+            }
+        }
+    }
+}

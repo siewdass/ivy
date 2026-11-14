@@ -117,7 +117,11 @@ class MainActivity : Activity() {
         }
 
         intent?.getStringExtra("bench")?.let { what ->
-            if (what == "tts") benchTts()
+            when (what) {
+                "tts" -> benchTts()
+                "stt" -> voice.benchStt { lines -> runOnUiThread { lines.forEach { appendLog(it) } } }
+                "wake" -> voice.handle()
+            }
         }
         if (!Prefs.benchDone(this)) {
             Prefs.setBenchDone(this)
@@ -162,6 +166,13 @@ class MainActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         intent.getStringExtra("cmd")?.let { voice.runText(it) }
+        intent.getStringExtra("bench")?.let { what ->
+            when (what) {
+                "tts" -> benchTts()
+                "stt" -> voice.benchStt { lines -> runOnUiThread { lines.forEach { appendLog(it) } } }
+                "wake" -> voice.handle()
+            }
+        }
     }
 
     override fun onDestroy() {
