@@ -9,16 +9,6 @@ import android.provider.MediaStore
 /** Runs [LocalCommand]s on the device. Returns a line to speak, or null if nothing matched. */
 class LocalActions(private val context: Context) {
 
-    fun handle(text: String): String? = when (val cmd = LocalParser.parse(text)) {
-        null -> null
-        is LocalCommand.OpenApp -> openApp(cmd.query)
-        is LocalCommand.Torch -> torch(cmd.on)
-        is LocalCommand.Photo -> photo()
-        is LocalCommand.Notifications -> com.nexus.voice.notify.NotifyStore.summary()
-        is LocalCommand.Status -> DeviceStatus.spoken(context)
-        is LocalCommand.Rotation -> rotation(cmd.on)
-    }
-
     /** shortcut: camera app opens with the shutter ready, the user still taps it (no silent capture). */
     fun photo(): String {
         val intent = Intent(MediaStore.ACTION_IMAGE_CAPTURE)
@@ -96,6 +86,40 @@ class LocalActions(private val context: Context) {
             if (on) "rotación automática encendida" else "rotación automática apagada"
         } catch (e: Exception) {
             "no pude cambiar la rotación"
+        }
+    }
+
+    private fun brightnessPercent(): Int =
+        android.provider.Settings.System.getInt(context.contentResolver, android.provider.Settings.System.SCREEN_BRIGHTNESS, 128) * 100 / 255
+
+    fun brightness(percent: Int): String {
+        if (!canChangeSettings()) return PermissionAsk.askSettings(context)
+        val pct = percent.coerceIn(5, 100) // por debajo de 5% la pantalla queda ilegible
+        return try {
+            val cr = context.contentResolver
+            android.provider.Settings.System.putInt(cr, android.provider.Settings.System.SCREEN_BRIGHTNESS_MODE,
+                android.provider.Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL)
+            android.provider.Settings.System.putInt(cr, android.provider.Settings.System.SCREEN_BRIGHTNESS, pct * 255 / 100)
+            "brillo al $pct por ciento"
+        } catch (e: Exception) {
+            "no pude cambiar el brillo"
+        }
+    }
+
+    fun brightnessBy(delta: Int): String = brightness(brightnessPercent() + delta)
+
+    fun autoBrightness(on: Boolean): String {
+        if (!canChangeSettings()) return PermissionAsk.askSettings(context)
+        return try {
+            android.provider.Settings.System.putInt(
+                context.contentResolver,
+                android.provider.Settings.System.SCREEN_BRIGHTNESS_MODE,
+                if (on) android.provider.Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC
+                else android.provider.Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL,
+            )
+            if (on) "brillo automático encendido" else "brillo automático apagado"
+        } catch (e: Exception) {
+            "no pude cambiar el brillo automático"
         }
     }
 

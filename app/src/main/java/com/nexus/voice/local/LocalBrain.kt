@@ -148,6 +148,44 @@ class LocalBrain(private val context: Context) {
             )
             .put(
                 JSONObject()
+                    .put("name", "set_brightness")
+                    .put("description", "Set screen brightness to a percentage between 0 and 100.")
+                    .put("parameters", JSONObject()
+                        .put("type", "object")
+                        .put("properties", JSONObject().put("percent", JSONObject().put("type", "integer")))
+                        .put("required", JSONArray().put("percent"))),
+            )
+            .put(
+                JSONObject()
+                    .put("name", "auto_brightness")
+                    .put("description", "Turn automatic brightness on or off.")
+                    .put("parameters", JSONObject()
+                        .put("type", "object")
+                        .put("properties", JSONObject().put("on", JSONObject().put("type", "boolean")))
+                        .put("required", JSONArray().put("on"))),
+            )
+            .put(
+                JSONObject()
+                    .put("name", "ask_cloud")
+                    .put("description", "Ask the cloud assistant. Use it for knowledge, internet, weather, news, or anything not in this list.")
+                    .put("parameters", JSONObject()
+                        .put("type", "object")
+                        .put("properties", JSONObject().put("query", JSONObject().put("type", "string")))
+                        .put("required", JSONArray().put("query"))),
+            )
+            .put(
+                JSONObject()
+                    .put("name", "send_message")
+                    .put("description", "Send an SMS message to a contact by name.")
+                    .put("parameters", JSONObject()
+                        .put("type", "object")
+                        .put("properties", JSONObject()
+                            .put("contact", JSONObject().put("type", "string"))
+                            .put("text", JSONObject().put("type", "string")))
+                        .put("required", JSONArray().put("contact").put("text"))),
+            )
+            .put(
+                JSONObject()
                     .put("name", "take_photo")
                     .put("description", "Take a photo with the camera.")
                     .put("parameters", JSONObject().put("type", "object").put("properties", JSONObject())),
@@ -157,8 +195,10 @@ class LocalBrain(private val context: Context) {
         private const val SYSTEM =
             "Eres el router de un launcher de Android. Responde con un solo objeto JSON " +
                 "compacto y nada más. Herramientas: open_app (abre una app instalada), " +
-                "flashlight (enciende o apaga la linterna), set_rotation (activa o desactiva la rotación automática), take_photo (toma una foto), " +
-                "cloud (todo lo demás: mensajes, llamadas, preguntas, internet, ajustes)." +
+                "flashlight (enciende o apaga la linterna), set_rotation (activa o desactiva la rotación automática), " +
+                "set_brightness (fija el brillo en un porcentaje), auto_brightness (brillo automático), take_photo (toma una foto), " +
+                "send_message (manda un mensaje de texto a un contacto), ask_cloud (todo lo demás: " +
+                "conocimiento, internet, clima, noticias, preguntas)." +
                 " / You are an Android launcher router. Reply with one compact JSON object only."
     }
 }

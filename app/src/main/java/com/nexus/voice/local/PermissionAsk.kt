@@ -18,11 +18,37 @@ import android.provider.Settings
 object PermissionAsk {
 
     private const val CHANNEL = "permisos"
+    private const val PERMISSION_CODE = 7
     private val main = Handler(Looper.getMainLooper())
     private var lastShown = 0L
 
     fun settingsIntent(c: Context): Intent =
         Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:${c.packageName}"))
+
+    fun has(c: Context, permission: String): Boolean =
+        c.checkSelfPermission(permission) == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+    /** Permiso normal de Android: lo pide el sistema con su diálogo. */
+    fun askPermission(c: Context, permission: String, label: String): String {
+        if (c is android.app.Activity) {
+            c.requestPermissions(arrayOf(permission), PERMISSION_CODE)
+            return "necesito permiso de $label"
+        }
+        return "necesito permiso de $label"
+    }
+
+    /** Confirmación para acciones irreversibles (enviar un mensaje, por ejemplo). */
+    fun confirm(c: Context, title: String, text: String, onOk: () -> Unit) {
+        main.post {
+            if (c !is android.app.Activity || c.isFinishing) return@post
+            AlertDialog.Builder(c)
+                .setTitle(title)
+                .setMessage(text)
+                .setPositiveButton("Enviar") { _, _ -> onOk() }
+                .setNegativeButton("Cancelar", null)
+                .show()
+        }
+    }
 
     /** Avisa y deja la ventana abierta; devuelve la frase que Ivy dice. */
     fun askSettings(c: Context): String {

@@ -10,9 +10,11 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import com.nexus.voice.local.LocalActions
+import com.nexus.voice.local.LocalParser
+import com.nexus.voice.local.ToolCall
+import com.nexus.voice.local.Tools
 import com.nexus.voice.local.LocalBrain
 import java.util.Locale
-import org.json.JSONObject
 
 /**
  * Wake -> listen -> ask LLM -> speak. Sentences are spoken as they stream in,
@@ -28,9 +30,11 @@ class VoiceFlow(private val context: Context) {
 
     private var speaking = 0
     private var flowEnded = false
+    private var lastText = ""
 
     private val main = Handler(Looper.getMainLooper())
     private val localActions = LocalActions(context)
+    private val tools = Tools(context)
     val brain = LocalBrain(context)
     private var recognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
@@ -160,59 +164,43 @@ class VoiceFlow(private val context: Context) {
     }
 
     private fun ask(text: String) {
+        lastText = text
         onLine("tú: $text")
 
-        // Device actions never touch the network.
-        val local = localActions.handle(text)
-        if (local != null) {
-            speak(local)
-            finish()
+        // 1. Lo que el dispositivo sabe hacer sin red ni modelo.
+        LocalParser.parse(text)?.let {
+            dispatch(it)
             return
         }
 
-        // Local 270M picks the tool; escalation when it cannot.
+        // 2. Needle decide; si no está seguro, contesta la nube.
         if (!brain.ready) {
             askCloud(text)
             return
         }
-        brain.route(text) { decision -> main.post { dispatch(decision, text) } }
+        brain.route(text) { decision -> main.post { dispatch(decision) } }
     }
 
-    private fun dispatch(decision: LocalBrain.Decision, text: String) {
-        when {
-            decision.tool == "open_app" -> {
-                val name = arg(decision.args, "name")
-                if (name.isNullOrBlank()) askCloud(text) else {
-                    speak(localActions.openApp(name))
-                    finish()
-                }
-            }
-
-            decision.tool == "flashlight" -> {
-                val on = arg(decision.args, "on")?.toBooleanStrictOrNull() ?: true
-                speak(localActions.torch(on))
-                finish()
-            }
-
-            decision.tool == "set_rotation" -> {
-                val on = arg(decision.args, "on")?.toBooleanStrictOrNull() ?: true
-                speak(localActions.rotation(on))
-                finish()
-            }
-
-            decision.tool == "take_photo" -> {
-                speak(localActions.photo())
-                finish()
-            }
-
-            else -> askCloud(text)
+    /** Un solo ejecutor: local, router o nube, todo pasa por acá. */
+    private fun dispatch(call: ToolCall) {
+        if (call.name == LocalBrain.CLOUD || call.name == "ask_cloud") {
+            askCloud(call.arg("query") ?: call.arg("request") ?: lastText)
+            return
         }
+        tools.run(
+            call,
+            speak = { line -> main.post { speak(line) } },
+            done = { main.post { finish() } },
+        )
     }
 
-    private fun arg(json: String, key: String): String? = try {
-        JSONObject(json).optString(key).ifBlank { null }
-    } catch (e: Exception) {
-        null
+    private fun dispatch(decision: LocalBrain.Decision) {
+        val tool = decision.tool
+        if (tool == null) {
+            askCloud(lastText)
+            return
+        }
+        dispatch(ToolCall(tool, decision.args))
     }
 
     private fun askCloud(text: String) {

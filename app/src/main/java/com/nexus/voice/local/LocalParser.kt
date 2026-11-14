@@ -1,15 +1,6 @@
 package com.nexus.voice.local
 
-/** Commands the device can run with no model and no network. */
-sealed interface LocalCommand {
-    data class OpenApp(val query: String) : LocalCommand
-    data class Torch(val on: Boolean) : LocalCommand
-    data object Photo : LocalCommand
-    data object Notifications : LocalCommand
-    data object Status : LocalCommand
-    data class Rotation(val on: Boolean) : LocalCommand
-}
-
+/** Comandos que el dispositivo puede ejecutar sin modelo y sin red. */
 object LocalParser {
 
     private val PHOTO = listOf(
@@ -32,36 +23,70 @@ object LocalParser {
         "estado del telefono", "estado del dispositivo", "como esta el telefono",
     )
 
-    private val TORCH_VERBS = listOf(
+    private val VERBS = listOf(
         "prende", "prender", "enciende", "encender", "activa", "activar", "pon", "poner",
         "apaga", "apagar", "desactiva", "desactivar", "quita", "quitar",
     )
 
-    fun parse(raw: String): LocalCommand? {
+    /** "manda un mensaje a mamá que llego tarde" / "text mom saying i'm late". */
+    private val MESSAGE = Regex(
+        "^(?:manda|mandale|envia|enviale|escribe|escribele|text)\\s+" +
+            "(?:un\\s+|le\\s+)?(?:mensaje\\s+|message\\s+)?(?:a\\s+)?" +
+            "(.+?)\\s+(?:que|diciendo|saying|texto)\\s+(.+)$",
+    )
+
+    fun parse(raw: String): ToolCall? {
         val t = normalize(raw)
         if (t.isEmpty()) return null
 
-        if (TORCH_VERBS.any { t.contains(it) } && (t.contains("linterna") || t.contains("flash"))) {
+        if (VERBS.any { t.contains(it) } && (t.contains("linterna") || t.contains("flash"))) {
             val off = listOf("apaga", "desactiva", "quita").any { t.contains(it) }
-            return LocalCommand.Torch(!off)
+            return ToolCall("flashlight", """{"on":${!off}}""")
+        }
+
+        if (t.contains("brillo") || t.contains("brightness")) {
+            if (t.contains("automatic") || t.contains("auto")) {
+                val off = listOf("quita", "desactiva", "apaga", "off").any { t.contains(it) }
+                return ToolCall("auto_brightness", """{"on":${!off}}""")
+            }
+            Regex("(\\d{1,3})").find(t)?.groupValues?.get(1)?.toIntOrNull()?.let {
+                return ToolCall("set_brightness", """{"percent":${it.coerceIn(0, 100)}}""")
+            }
+            if (listOf("sube", "subir", "aumenta", "mas").any { t.contains(it) }) {
+                return ToolCall("brightness_by", """{"delta":20}""")
+            }
+            if (listOf("baja", "bajar", "reduce", "menos").any { t.contains(it) }) {
+                return ToolCall("brightness_by", """{"delta":-20}""")
+            }
         }
 
         if ((t.contains("rotacion") || t.contains("rotation")) &&
-            (TORCH_VERBS.any { t.contains(it) } || t.contains("bloquea") || t.contains("desbloquea") || t.contains("fija"))
+            (VERBS.any { t.contains(it) } || t.contains("bloquea") || t.contains("desbloquea") || t.contains("fija"))
         ) {
-            val off = !t.contains("desbloquea") && listOf("apaga", "desactiva", "quita", "bloquea", "fija", "off").any { t.contains(it) }
-            return LocalCommand.Rotation(!off)
+            val off = !t.contains("desbloquea") &&
+                listOf("apaga", "desactiva", "quita", "bloquea", "fija", "off").any { t.contains(it) }
+            return ToolCall("set_rotation", """{"on":${!off}}""")
         }
 
-        if (NOTIFICATIONS.any { t.contains(it) }) return LocalCommand.Notifications
-        if (STATUS.any { t.contains(it) }) return LocalCommand.Status
+        MESSAGE.matchEntire(t)?.let { match ->
+            val contact = match.groupValues[1].trim()
+            val body = match.groupValues[2].trim()
+            if (contact.isNotEmpty() && body.isNotEmpty()) {
+                val json = "{\"contact\":\"" + contact.replace("\"", "") +
+                    "\",\"text\":\"" + body.replace("\"", "") + "\"}"
+                return ToolCall("send_message", json)
+            }
+        }
+
+        if (NOTIFICATIONS.any { t.contains(it) }) return ToolCall("notifications")
+        if (STATUS.any { t.contains(it) }) return ToolCall("status")
 
         OPEN.matchEntire(t)?.let { match ->
             val target = match.groupValues[1].trim().removePrefix("de ").trim()
-            if (target.isNotEmpty()) return LocalCommand.OpenApp(target)
+            if (target.isNotEmpty()) return ToolCall("open_app", """{"name":"$target"}""")
         }
 
-        if (PHOTO.any { t.contains(it) }) return LocalCommand.Photo
+        if (PHOTO.any { t.contains(it) }) return ToolCall("take_photo")
         return null
     }
 
