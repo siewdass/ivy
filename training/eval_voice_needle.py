@@ -14,7 +14,8 @@ import cactus
 import needle
 
 ROOT = Path(__file__).parent.parent
-OUT = Path("/tmp/ivy-voice-eval")
+# AUDIO_DIR permite apuntar a grabaciones reales (00.wav .. 17.wav) en vez del TTS
+OUT = Path(os.environ.get("AUDIO_DIR", "/tmp/ivy-voice-eval"))
 
 # un idioma por caso, en el mismo orden que eval.py
 LANGS = ["es", "es", "en", "es", "es", "en", "es", "en", "es",
