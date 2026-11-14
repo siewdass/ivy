@@ -27,9 +27,11 @@ object ModelStore {
             // un archivo truncado o una página de error no sirve: los modelos pasan de 400 KB
             target.length() > 100_000 -> true
             BuildConfig.MODEL_BASE_URL.isNotBlank() ->
-                download(BuildConfig.MODEL_BASE_URL.trimEnd('/') + "/" + name, target, onLine) ||
-                    copyAsset(context, name, target, onLine)   // sin servidor: los del APK
-            else -> copyAsset(context, name, target, onLine)
+                download(BuildConfig.MODEL_BASE_URL.trimEnd('/') + "/" + name, target, onLine)
+            else -> {
+                onLine("falta $name y no hay servidor de modelos")
+                false
+            }
         }
     }
 

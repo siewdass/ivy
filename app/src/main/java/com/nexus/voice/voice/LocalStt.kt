@@ -37,7 +37,10 @@ class LocalStt(private val context: Context) {
         worker.execute {
             val t0 = System.currentTimeMillis()
             try {
-                copyAssets()
+                if (!File(dir, "encoder.onnx").exists()) {
+                    onLine("oído no descargado")
+                    return@execute
+                }
                 rec = OnlineRecognizer(
                     assetManager = null,
                     config = OnlineRecognizerConfig(
@@ -194,16 +197,4 @@ class LocalStt(private val context: Context) {
         null
     }
 
-    private fun copyAssets() {
-        val encoder = File(dir, "encoder.onnx")
-        if (encoder.exists() && File(dir, "decoder.onnx").exists() &&
-            File(dir, "joiner.onnx").exists() && File(dir, "tokens.txt").exists()
-        ) return
-        dir.mkdirs()
-        for (name in listOf("encoder.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt")) {
-            context.assets.open("stt/$name").use { input ->
-                File(dir, name).outputStream().use { input.copyTo(it) }
-            }
-        }
-    }
 }

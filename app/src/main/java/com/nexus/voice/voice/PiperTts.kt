@@ -33,7 +33,10 @@ class PiperTts(private val context: Context) {
         worker.execute {
             val started = System.currentTimeMillis()
             try {
-                copyAssets()
+                if (!File(dir, "model.int8.onnx").exists()) {
+                    onLine("voz no descargada")
+                    return@execute
+                }
                 engine = OfflineTts(
                     assetManager = null,
                     config = OfflineTtsConfig(
@@ -146,31 +149,4 @@ class PiperTts(private val context: Context) {
         return out
     }
 
-    private fun copyAssets() {
-        val model = File(dir, "model.int8.onnx")
-        val tokens = File(dir, "tokens.txt")
-        val espeak = File(dir, "espeak-ng-data")
-        if (model.exists() && tokens.exists() && espeak.isDirectory) return
-        dir.mkdirs()
-        copyAssetFile("piper/model.int8.onnx", model)
-        copyAssetFile("piper/tokens.txt", tokens)
-        copyAssetDir("piper/espeak-ng-data", espeak)
-    }
-
-    private fun copyAssetFile(name: String, target: File) {
-        context.assets.open(name).use { input ->
-            target.outputStream().use { input.copyTo(it) }
-        }
-    }
-
-    private fun copyAssetDir(name: String, target: File) {
-        val children = context.assets.list(name).orEmpty()
-        if (children.isEmpty()) {
-            target.parentFile?.mkdirs()
-            copyAssetFile(name, target)
-            return
-        }
-        target.mkdirs()
-        for (child in children) copyAssetDir("$name/$child", File(target, child))
-    }
 }

@@ -1,0 +1,95 @@
+package com.nexus.voice.local
+
+import android.content.Context
+import com.nexus.voice.BuildConfig
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.zip.ZipInputStream
+
+/**
+ * Todo lo pesado se descarga: voz, oído y modelos del wake. El APK solo lleva código.
+ * Cada paquete es un zip que se descomprime en files/ y deja una marca `.ok`.
+ */
+object Downloads {
+
+    private const val MARKER = ".ok"
+
+    /** true si el paquete ya está descomprimido. */
+    fun ready(context: Context, dir: String): Boolean =
+        File(File(context.filesDir, dir), MARKER).exists()
+
+    fun zip(context: Context, file: String, dir: String, onLine: (String) -> Unit): Boolean {
+        if (ready(context, dir)) return true
+        val base = BuildConfig.MODEL_BASE_URL.trimEnd('/')
+        if (base.isBlank()) {
+            onLine("sin servidor de modelos: falta $file")
+            return false
+        }
+        val target = File(context.filesDir, dir)
+        val temp = File(context.cacheDir, file)
+        return try {
+            download("$base/$file", temp, onLine)
+            unzip(temp, target)
+            temp.delete()
+            File(target, MARKER).writeText("ok")
+            onLine("$file listo")
+            true
+        } catch (e: Exception) {
+            target.deleteRecursively()
+            temp.delete()
+            onLine("no pude bajar $file: ${e.message}")
+            false
+        }
+    }
+
+    private fun download(url: String, target: File, onLine: (String) -> Unit) {
+        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 20_000
+            readTimeout = 120_000
+        }
+        if (connection.responseCode != 200) error("HTTP ${connection.responseCode}")
+        val total = connection.contentLengthLong
+        var done = 0L
+        var lastPct = -10
+        connection.inputStream.use { input ->
+            target.outputStream().use { output ->
+                val buffer = ByteArray(1 shl 16)
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n <= 0) break
+                    output.write(buffer, 0, n)
+                    done += n
+                    if (total > 0) {
+                        val pct = (done * 100 / total).toInt() / 10 * 10
+                        if (pct >= lastPct + 10) {
+                            lastPct = pct
+                            onLine("descargando ${target.name} $pct%")
+                        }
+                    }
+                }
+            }
+        }
+        if (total > 0 && done != total) error("descarga incompleta")
+    }
+
+    private fun unzip(zip: File, target: File) {
+        target.mkdirs()
+        ZipInputStream(zip.inputStream().buffered()).use { input ->
+            while (true) {
+                val entry = input.nextEntry ?: break
+                val out = File(target, entry.name)
+                if (!out.canonicalPath.startsWith(target.canonicalPath)) {
+                    throw IllegalStateException("ruta inválida en el zip")
+                }
+                if (entry.isDirectory) {
+                    out.mkdirs()
+                } else {
+                    out.parentFile?.mkdirs()
+                    out.outputStream().use { input.copyTo(it) }
+                }
+                input.closeEntry()
+            }
+        }
+    }
+}

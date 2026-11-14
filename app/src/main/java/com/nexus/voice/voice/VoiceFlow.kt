@@ -39,9 +39,9 @@ class VoiceFlow(private val context: Context) {
     private val piper = PiperTts(context)
     private val localStt = LocalStt(context)
     val brain = LocalBrain(context)
-    private var recognizer: SpeechRecognizer? = null
-    private var tts: TextToSpeech? = null
-    private var ttsReady = false
+    // private var recognizer: SpeechRecognizer? = null   // respaldo del sistema, sin usar
+    // private var tts: TextToSpeech? = null
+    // private var ttsReady = false
     private var busy = false
     private val sentence = StringBuilder()
     private var silenceTimer: Runnable? = null
@@ -49,33 +49,13 @@ class VoiceFlow(private val context: Context) {
 
     init {
         piper.onLine = { line -> onLine(line) }
-        piper.load()
         localStt.onLine = { line -> onLine(line) }
         localStt.hotwords = { appWords() }
-        localStt.load()
-        tts = TextToSpeech(context.applicationContext) { status ->
-            ttsReady = status == TextToSpeech.SUCCESS
-            if (ttsReady) {
-                tts?.language = Locale.getDefault()
-                tts?.setSpeechRate(1.0f)
-                tts?.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String?) {
-                        com.nexus.voice.local.AgentSpeech.active = true
-                    }
-
-                    override fun onDone(utteranceId: String?) {
-                        com.nexus.voice.local.AgentSpeech.active = false
-                        main.post { spoken() }
-                    }
-
-                    @Deprecated("Deprecated in Java")
-                    override fun onError(utteranceId: String?) {
-                        com.nexus.voice.local.AgentSpeech.active = false
-                        main.post { spoken() }
-                    }
-                })
-            }
-        }
+        // nada pesado en el APK: primero se descarga, después se carga
+        Thread {
+            if (com.nexus.voice.local.Downloads.zip(context, "piper-es.zip", "piper", onLine)) piper.load()
+            if (com.nexus.voice.local.Downloads.zip(context, "stt-es.zip", "stt", onLine)) localStt.load()
+        }.start()
     }
 
     fun handle() {
@@ -111,6 +91,11 @@ class VoiceFlow(private val context: Context) {
             )
             return
         }
+        onLine("oído no listo todavía")
+        finish()
+    }
+
+    /* respaldo del sistema: se deja fuera para no confundir pruebas
         main.post {
             stopListening()
             val rec = SpeechRecognizer.createSpeechRecognizer(context)
@@ -158,6 +143,7 @@ class VoiceFlow(private val context: Context) {
             onLine("escuchando…")
         }
     }
+    */
 
     private fun restartSilenceTimer(text: String, rec: SpeechRecognizer) {
         silenceTimer?.let { main.removeCallbacks(it) }
@@ -200,8 +186,8 @@ class VoiceFlow(private val context: Context) {
         localStt.stop()
         silenceTimer?.let { main.removeCallbacks(it) }
         silenceTimer = null
-        recognizer?.destroy()
-        recognizer = null
+        // recognizer?.destroy()   // respaldo del sistema, sin usar
+        // recognizer = null
     }
 
     private fun ask(text: String) {
@@ -296,18 +282,13 @@ class VoiceFlow(private val context: Context) {
         val clean = text.trim()
         if (clean.isEmpty()) return
         onLine("nexus: $clean")
-        if (piper.ready) {
-            speaking++
-            if (piper.speak(clean) { main.post { spoken() } }) return
-            speaking = (speaking - 1).coerceAtLeast(0)
+        if (!piper.ready) {
+            onLine("voz no lista todavía")
+            return
         }
-        if (ttsReady) {
-            speaking++
-            if (tts?.speak(clean, TextToSpeech.QUEUE_ADD, null, clean.hashCode().toString()) ==
-                TextToSpeech.ERROR
-            ) {
-                speaking = (speaking - 1).coerceAtLeast(0)
-            }
+        speaking++
+        if (!piper.speak(clean) { main.post { spoken() } }) {
+            speaking = (speaking - 1).coerceAtLeast(0)
         }
     }
 
@@ -344,9 +325,5 @@ class VoiceFlow(private val context: Context) {
         piper.close()
         localStt.close()
         brain.close()
-        tts?.stop()
-        tts?.shutdown()
-        tts = null
-        ttsReady = false
     }
 }
