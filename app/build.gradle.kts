@@ -5,35 +5,53 @@ plugins {
     kotlin("android")
 }
 
+val localProps = Properties().apply {
+    rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
+}
+
 android {
     namespace = "com.nexus.voice"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.nexus.voice"
+        applicationId = "com.ivy.launcher"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1"
+        versionCode = 2
+        versionName = "0.2"
 
         ndkVersion = "27.3.13750724"
         externalNativeBuild { cmake { arguments += "-DCMAKE_BUILD_TYPE=Release" } }
 
-        val props = Properties()
-        rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use { props.load(it) }
-        val key = props.getProperty("DEEPSEEK_KEY", "")
-        buildConfigField("String", "LLM_KEY", "\"$key\"")
-        val base = props.getProperty("MODEL_BASE_URL", "")
-        buildConfigField("String", "MODEL_BASE_URL", "\"$base\"")
+        buildConfigField("String", "MODEL_BASE_URL", "\"\"")
+    }
+
+    signingConfigs {
+        create("release") {
+            val store = localProps.getProperty("IVY_STORE")
+            if (store != null && file(store).exists()) {
+                storeFile = file(store)
+                storePassword = localProps.getProperty("IVY_STORE_PASSWORD")
+                keyAlias = localProps.getProperty("IVY_KEY_ALIAS")
+                keyPassword = localProps.getProperty("IVY_KEY_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
         debug {
             // x86_64 solo para el emulador
             ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+            // la clave y el servidor de modelos se quedan en debug: el APK público no los lleva
+            buildConfigField("String", "MODEL_BASE_URL", "\"${localProps.getProperty("MODEL_BASE_URL", "")}\"")
+            buildConfigField("String", "LLM_KEY", "\"${localProps.getProperty("DEEPSEEK_KEY", "")}\"")
         }
         release {
             ndk { abiFilters += "arm64-v8a" }
+            buildConfigField("String", "LLM_KEY", "\"\"")
+            buildConfigField("String", "MODEL_BASE_URL", "\"\"")
+            // los modelos del APK son los buenos en release
+            if (localProps.getProperty("IVY_STORE") != null) signingConfig = signingConfigs.getByName("release")
         }
     }
 

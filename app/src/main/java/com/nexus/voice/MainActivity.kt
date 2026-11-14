@@ -73,10 +73,8 @@ class MainActivity : Activity() {
         }
         root.addView(clock)
         root.addView(center, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-        if (BuildConfig.DEBUG) {
-            root.addView(textInput())
-            root.addView(logView)
-        }
+        root.addView(logView)
+        if (BuildConfig.DEBUG) root.addView(textInput())
         setContentView(root)
         immersive()
 

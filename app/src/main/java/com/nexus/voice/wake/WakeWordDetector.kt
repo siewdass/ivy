@@ -166,7 +166,7 @@ class WakeWordDetector(context: Context, private val onWake: (Float) -> Unit) {
         val now = System.currentTimeMillis()
         if (now - lastBestLog > 3000) {
             lastBestLog = now
-            WakeLog.add("score max %.2f".format(bestScore))
+            if (com.nexus.voice.BuildConfig.DEBUG) WakeLog.add("score max %.2f".format(bestScore))
             bestScore = 0f
         }
 
