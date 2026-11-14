@@ -22,6 +22,13 @@ class VoiceFlow(private val context: Context) {
 
     var onLine: (String) -> Unit = {}
 
+    /** El wake suelta el micrófono antes del STT y lo recupera al terminar el TTS. */
+    var onFlowStart: () -> Unit = {}
+    var onFlowEnd: () -> Unit = {}
+
+    private var speaking = 0
+    private var flowEnded = false
+
     private val main = Handler(Looper.getMainLooper())
     private val localActions = LocalActions(context)
     val brain = LocalBrain(context)
@@ -46,11 +53,13 @@ class VoiceFlow(private val context: Context) {
 
                     override fun onDone(utteranceId: String?) {
                         com.nexus.voice.local.AgentSpeech.active = false
+                        main.post { spoken() }
                     }
 
                     @Deprecated("Deprecated in Java")
                     override fun onError(utteranceId: String?) {
                         com.nexus.voice.local.AgentSpeech.active = false
+                        main.post { spoken() }
                     }
                 })
             }
@@ -62,6 +71,7 @@ class VoiceFlow(private val context: Context) {
         busy = true
         com.nexus.voice.local.AgentBusy.working = true
         sentence.setLength(0)
+        onFlowStart()
         listen { text -> if (text != null) ask(text) else finish() }
     }
 
@@ -71,6 +81,7 @@ class VoiceFlow(private val context: Context) {
         busy = true
         com.nexus.voice.local.AgentBusy.working = true
         sentence.setLength(0)
+        onFlowStart()
         ask(text)
     }
 
@@ -250,7 +261,26 @@ class VoiceFlow(private val context: Context) {
         val clean = text.trim()
         if (clean.isEmpty()) return
         onLine("nexus: $clean")
-        if (ttsReady) tts?.speak(clean, TextToSpeech.QUEUE_ADD, null, clean.hashCode().toString())
+        if (ttsReady) {
+            speaking++
+            if (tts?.speak(clean, TextToSpeech.QUEUE_ADD, null, clean.hashCode().toString()) ==
+                TextToSpeech.ERROR
+            ) {
+                speaking = (speaking - 1).coerceAtLeast(0)
+            }
+        }
+    }
+
+    private fun spoken() {
+        speaking = (speaking - 1).coerceAtLeast(0)
+        maybeFlowEnd()
+    }
+
+    /** El flujo termina cuando ya no queda nada por hablar: recién ahí vuelve el wake. */
+    private fun maybeFlowEnd() {
+        if (!flowEnded || speaking > 0) return
+        flowEnded = false
+        onFlowEnd()
     }
 
     private fun finish() {
@@ -258,6 +288,8 @@ class VoiceFlow(private val context: Context) {
         busy = false
         com.nexus.voice.local.AgentBusy.working = false
         onLine("listo")
+        flowEnded = true
+        maybeFlowEnd()
     }
 
     fun shutdown() {

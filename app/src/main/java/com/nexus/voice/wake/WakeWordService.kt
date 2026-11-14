@@ -238,6 +238,7 @@ class WakeWordService : Service() {
     }
 
     override fun onDestroy() {
+        WakeLog.add("micrófono libre")
         running = false
         thread?.join(500)
         stopForeground(STOP_FOREGROUND_REMOVE)

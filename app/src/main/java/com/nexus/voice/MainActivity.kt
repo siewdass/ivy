@@ -23,6 +23,8 @@ class MainActivity : Activity() {
     private lateinit var logView: TextView
     private lateinit var clock: TextView
     private var listening = false
+    /** Hay un flujo de voz en curso: el wake no debe retomar el micrófono hasta que termine. */
+    private var flowActive = false
     private val voice by lazy { VoiceFlow(this) }
     private val listener: (String) -> Unit = { line -> runOnUiThread { appendLog(line) } }
 
@@ -89,6 +91,16 @@ class MainActivity : Activity() {
 
         voice.onLine = { line -> runOnUiThread { appendLog(line) } }
         voice.brain.status = { line -> runOnUiThread { appendLog(line) } }
+        voice.onFlowStart = {
+            flowActive = true
+            stopWake()
+        }
+        voice.onFlowEnd = {
+            flowActive = false
+            if (Prefs.listening(this)) startWake()
+        }
+        // el wake tiene que despertar la app aunque esté en segundo plano
+        WakeSignal.listener = { runOnUiThread { voice.handle() } }
         voice.brain.load()
         Thread {
             com.nexus.voice.local.ModelStore.ensure(this) { line -> runOnUiThread { appendLog(line) } }
@@ -129,15 +141,13 @@ class MainActivity : Activity() {
         super.onResume()
         homeTick.run()
         WakeLog.observe(listener)
-        WakeSignal.listener = { score ->
-            voice.handle()
-        }
+        // la escucha arranca sola: no depende de recordar un toque
+        if (Prefs.listening(this) && !listening && !flowActive) startWake()
     }
 
     override fun onPause() {
         window.decorView.removeCallbacks(homeTick)
         WakeLog.stop(listener)
-        WakeSignal.listener = null
         super.onPause()
     }
 
@@ -147,24 +157,46 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        WakeSignal.listener = null
         voice.shutdown()
         super.onDestroy()
     }
 
     private fun toggle() {
-        if (listening) {
-            stopService(Intent(this, WakeWordService::class.java))
-            listening = false
-            orb.active = false
+        if (Prefs.listening(this)) {
+            Prefs.setListening(this, false)
+            stopWake()
+            android.widget.Toast.makeText(this, "parado", android.widget.Toast.LENGTH_SHORT).show()
         } else {
-            if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            Prefs.setListening(this, true)
+            if (!startWake()) {
                 android.widget.Toast.makeText(this, "sin permiso de micrófono", android.widget.Toast.LENGTH_SHORT).show()
                 return
             }
+            android.widget.Toast.makeText(this, "escuchando…", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    /** Devuelve false si falta el permiso de micrófono. */
+    private fun startWake(): Boolean {
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) return false
+        return try {
             startForegroundService(Intent(this, WakeWordService::class.java))
             listening = true
             orb.active = true
+            true
+        } catch (e: Exception) {
+            appendLog("no pude escuchar: ${e.message}")
+            false
         }
+    }
+
+    private fun stopWake() {
+        stopService(Intent(this, WakeWordService::class.java))
+        listening = false
+        orb.active = false
     }
 
     /** Debug only: same path as speech, skips STT so the router can be tested without a mic. */

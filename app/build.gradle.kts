@@ -17,8 +17,8 @@ android {
         applicationId = "com.ivy.launcher"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.3"
+        versionCode = 4
+        versionName = "0.4"
 
         ndkVersion = "27.3.13750724"
         externalNativeBuild { cmake { arguments += "-DCMAKE_BUILD_TYPE=Release" } }

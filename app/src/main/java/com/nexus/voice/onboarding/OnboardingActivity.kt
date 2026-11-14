@@ -160,6 +160,23 @@ class OnboardingActivity : Activity() {
             startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
         })
 
+        val power = getSystemService(android.os.PowerManager::class.java)
+        val free = power?.isIgnoringBatteryOptimizations(packageName) == true
+        box.addView(permRow(
+            "Segundo plano",
+            "Samsung: Ajustes → Batería → Límites de uso en segundo plano, y quita Ivy de \"Apps en suspensión\". Sin esto el sistema corta el micrófono.",
+            free,
+        ) {
+            try {
+                startActivity(Intent(
+                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    android.net.Uri.parse("package:$packageName"),
+                ))
+            } catch (e: Exception) {
+                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            }
+        })
+
         val launcher = isDefaultLauncher()
         box.addView(permRow("Pantalla de inicio", "Ivy reemplaza el launcher. Vuelves al sistema cuando quieras.", launcher) {
             if (Build.VERSION.SDK_INT >= 29) {
