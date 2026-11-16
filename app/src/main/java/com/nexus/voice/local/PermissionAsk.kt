@@ -30,18 +30,20 @@ object PermissionAsk {
 
     /** Permiso normal de Android: lo pide el sistema con su diálogo. */
     fun askPermission(c: Context, permission: String, label: String): String {
-        if (c is android.app.Activity) {
-            c.requestPermissions(arrayOf(permission), PERMISSION_CODE)
-            return "necesito permiso de $label"
-        }
+        activityOf(c)?.requestPermissions(arrayOf(permission), PERMISSION_CODE)
         return "necesito permiso de $label"
     }
+
+    /** Tools corre con el contexto de la aplicación: el diálogo necesita la actividad visible. */
+    private fun activityOf(c: Context): android.app.Activity? =
+        (c as? android.app.Activity) ?: com.nexus.voice.Ui.activity
 
     /** Confirmación para acciones irreversibles (enviar un mensaje, por ejemplo). */
     fun confirm(c: Context, title: String, text: String, onOk: () -> Unit) {
         main.post {
-            if (c !is android.app.Activity || c.isFinishing) return@post
-            AlertDialog.Builder(c)
+            val activity = activityOf(c) ?: return@post
+            if (activity.isFinishing) return@post
+            AlertDialog.Builder(activity)
                 .setTitle(title)
                 .setMessage(text)
                 .setPositiveButton("Enviar") { _, _ -> onOk() }
@@ -88,8 +90,9 @@ object PermissionAsk {
             val now = System.currentTimeMillis()
             if (now - lastShown < 5000) return@post
             lastShown = now
-            if (c !is android.app.Activity || c.isFinishing) return@post
-            AlertDialog.Builder(c)
+            val activity = activityOf(c) ?: return@post
+            if (activity.isFinishing) return@post
+            AlertDialog.Builder(activity)
                 .setTitle(title)
                 .setMessage(text)
                 .setPositiveButton("Dar permiso") { _, _ ->

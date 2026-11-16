@@ -1,15 +1,17 @@
 package com.nexus.voice.onboarding
 
+import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Bundle
+import android.view.GestureDetector
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.FrameLayout
-import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
@@ -18,22 +20,22 @@ import com.nexus.voice.HudView
 import com.nexus.voice.Prefs
 import com.nexus.voice.StyledActivity
 import com.nexus.voice.local.Downloads
-import kotlin.math.roundToInt
+import com.nexus.voice.local.PermissionAsk
+import kotlin.math.abs
 
-/** Primer arranque: qué puede hacer Ivy, el HUD y permisos. Se muestra una sola vez. */
+/**
+ * Primer arranque. Una página por idea, se avanza deslizando o con el botón.
+ * Bloquea hasta tener los tres paquetes descargados.
+ */
 class OnboardingActivity : StyledActivity() {
 
-    private lateinit var body: FrameLayout
-    private var tabs: List<TextView> = emptyList()
-    private var tab = 0
+    private lateinit var stage: FrameLayout
+    private lateinit var dots: TextView
+    private lateinit var nextButton: Button
+    private lateinit var bar: ProgressBar
 
-    private var tourHud: HudView? = null
-    private var tourText: TextView? = null
-    private var tourStep = 0
-
-    private var bar: ProgressBar? = null
-    private var barLabel: TextView? = null
-    private var startButton: Button? = null
+    private var page = 0
+    private var pages: List<Pair<String, () -> View>> = emptyList()
 
     private val caps = listOf(
         "Habla y listo" to "Di \"ivy\" y habla normal. Entiende español e inglés, sin abrir apps ni escribir.",
@@ -41,8 +43,8 @@ class OnboardingActivity : StyledActivity() {
         "Lee avisos" to "\"¿qué llegó?\" y te cuenta lo último. Nunca habla de avisos si no se lo pides.",
         "Cámara y linterna" to "\"toma una foto\", \"prende la linterna\", \"apaga la linterna\".",
         "Ajustes del teléfono" to "Rotación automática, brillo, brillo automático.",
-        "Mensajes" to "\"manda un mensaje a mamá que llego tarde\". Siempre confirma antes de enviar.",
-        "Datos y preguntas" to "Batería, wifi y hora sin internet. Lo que no es local lo resuelve el modelo.",
+        "Mensajes" to "\"responde a mamá que llego tarde\". Contesta desde la notificación o te deja el mensaje listo, y siempre confirma.",
+        "Datos y preguntas" to "Batería, wifi, hora y fecha sin internet. Lo que no es local lo resuelve el modelo.",
     )
 
     private val tour = listOf(
@@ -60,16 +62,6 @@ class OnboardingActivity : StyledActivity() {
             "Barras rosas arriba: lo que se está reproduciendo. Barras limas abajo: tu micrófono."),
     )
 
-    private val tourTick = object : Runnable {
-        override fun run() {
-            if (tourHud == null) return
-            tourStep = (tourStep + 1) % tour.size
-            applyTourStep()
-            refreshTourData()
-            main.postDelayed(this, 3500)
-        }
-    }
-
     private val downloadTick = object : Runnable {
         override fun run() {
             refreshDownloads()
@@ -77,145 +69,121 @@ class OnboardingActivity : StyledActivity() {
         }
     }
 
+    private inner class SwipeFrame(context: Context) : FrameLayout(context) {
+        private val gestures = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onFling(e1: MotionEvent?, e2: MotionEvent, vx: Float, vy: Float): Boolean {
+                if (e1 == null) return false
+                if (abs(vx) < 250 || abs(vx) < abs(vy)) return false
+                goTo(if (vx < 0) page + 1 else page - 1)
+                return true
+            }
+        })
+
+        // observa sin robar: los botones y el scroll vertical siguen funcionando
+        override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+            gestures.onTouchEvent(ev)
+            return false
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // visto queda marcado al abrir: si el sistema relanza el HOME mientras se
-        // cambia el launcher por defecto, no se apila un segundo wizard
         Prefs.setOnboarded(this)
-        // la descarga no debe cortarse por apagar la pantalla
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.BLACK)
-            setPadding(56, 96, 56, 96)
+            setPadding(56, 96, 56, 72)
         }
-        tabs = listOf("Qué puede hacer", "El HUD", "Permisos").mapIndexed { i, label ->
-            TextView(this).apply {
-                text = label
-                textSize = 14f
-                gravity = Gravity.CENTER
-                setPadding(0, 24, 0, 24)
-                setOnClickListener { show(i) }
+
+        pages = buildPages()
+        stage = SwipeFrame(this)
+        root.addView(stage, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        dots = TextView(this).apply {
+            textSize = 14f
+            gravity = Gravity.CENTER
+            setTextColor(HudView.Palette.CYAN.alt)
+            setPadding(0, 12, 0, 12)
+        }
+        root.addView(dots)
+
+        nextButton = button("Siguiente") {
+            if (page == pages.lastIndex) {
+                if (downloadsDone()) finish()
+            } else {
+                goTo(page + 1)
             }
         }
-        root.addView(LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            tabs.forEach { addView(it, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)) }
-        })
-        body = FrameLayout(this)
-        root.addView(body, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        root.addView(nextButton)
 
-        // descarga global: arranca sola y se ve en todas las pestañas
-        barLabel = TextView(this).apply {
-            textSize = 12f
-            setTextColor(Color.parseColor("#9BA1A6"))
-            gravity = Gravity.CENTER
-        }
         bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
             progress = 0
         }
-        root.addView(barLabel)
-        root.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 8))
+        root.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 6))
 
         setContentView(root)
-        // Android 15+ con predictive back no llama onBackPressed: hay que registrar el callback
+
         if (android.os.Build.VERSION.SDK_INT >= 33) {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(
                 android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,
-            ) { if (downloadsDone()) finish() }
+            ) { back() }
         }
-        show(0)
+        goTo(0)
     }
 
-    // ---------------------------------------------------------------- secciones
+    // ---------------------------------------------------------------- páginas
 
-    private fun show(index: Int) {
-        tab = index
-        main.removeCallbacks(tourTick)
-        tourHud = null
-        tourText = null
-        tabs.forEachIndexed { i, v ->
-            v.setTextColor(if (i == index) HudView.Palette.CYAN.alt else Color.parseColor("#6B7280"))
-            v.setTypeface(null, if (i == index) Typeface.BOLD else Typeface.NORMAL)
-        }
-        body.removeAllViews()
-        val section = when (index) {
-            0 -> capabilities()
-            1 -> hudTour()
-            else -> permissions()
-        }
-        body.addView(ScrollView(this).apply { isFillViewport = true; addView(section) })
-        if (index == 1) main.postDelayed(tourTick, 3500)
+    private fun buildPages(): List<Pair<String, () -> View>> {
+        val list = mutableListOf<Pair<String, () -> View>>()
+        caps.forEach { (heading, text) -> list.add("Qué puede hacer" to { textPage(heading, text) }) }
+        tour.forEach { (focus, heading, text) -> list.add("El HUD" to { hudPage(focus, heading, text) }) }
+        permissionPages().forEach { list.add("Permisos" to it) }
+        return list
+    }
+
+    private fun goTo(index: Int) {
+        val target = index.coerceIn(0, pages.lastIndex)
+        val back = target < page
+        page = target
+        val (_, build) = pages[page]
+        stage.removeAllViews()
+
+        val body = ScrollView(this).apply { isFillViewport = true; addView(build()) }
+        stage.addView(body)
+        // entrada desde el lado del gesto
+        body.translationX = if (back) -resources.displayMetrics.widthPixels * 0.25f
+        else resources.displayMetrics.widthPixels * 0.25f
+        body.animate().translationX(0f).setDuration(180).start()
+
+        dots.text = (pages.indices).joinToString(" ") { if (it == page) "●" else "○" }
+        nextButton.text = if (page == pages.lastIndex) "Empezar a usar Ivy" else "Siguiente"
         refreshDownloads()
     }
 
-    private fun capabilities(): View {
-        val box = column()
-        box.addView(title("Ivy"))
-        box.addView(para(
-            "Tu pantalla de inicio por voz. Nada que buscar: hablas y hace la acción.",
-            18f, Color.WHITE,
-        ))
+    private fun section(title: String) = TextView(this).apply {
+        text = title
+        textSize = 13f
+        setTextColor(Color.parseColor("#6B7280"))
+        setPadding(0, 0, 0, 12)
+    }
 
-        val cardWidth = (resources.displayMetrics.widthPixels * 0.76f).toInt()
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        caps.forEach { (heading, text) ->
-            row.addView(LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(20, 16, 20, 16)
-                addView(TextView(this@OnboardingActivity).apply {
-                    this.text = heading
-                    textSize = 18f
-                    setTextColor(HudView.Palette.CYAN.alt)
-                    setTypeface(null, Typeface.BOLD)
-                })
-                addView(TextView(this@OnboardingActivity).apply {
-                    this.text = text
-                    textSize = 14f
-                    setTextColor(Color.parseColor("#C8CDD2"))
-                    setLineSpacing(0f, 1.25f)
-                })
-            }, LinearLayout.LayoutParams(cardWidth, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                marginEnd = 24
-            })
-        }
-        val scroller = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            addView(row)
-        }
-        box.addView(scroller, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-        ))
-
-        val dots = TextView(this).apply {
-            textSize = 16f
-            gravity = Gravity.CENTER
-            setTextColor(HudView.Palette.CYAN.alt)
-            setPadding(0, 16, 0, 0)
-        }
-        fun paintDots(page: Int) {
-            dots.text = (caps.indices).joinToString(" ") { if (it == page) "●" else "○" }
-        }
-        paintDots(0)
-        scroller.setOnScrollChangeListener { _, x, _, _, _ ->
-            paintDots((x.toFloat() / (cardWidth + 24)).roundToInt().coerceIn(0, caps.size - 1))
-        }
-        box.addView(dots)
-
-        box.addView(para(
-            "La palabra es \"ivy\". Cambiala en assets/wake.txt cuando quieras.",
-            13f, Color.parseColor("#9BA1A6"),
-        ))
-        box.addView(button("Siguiente: el HUD") { show(1) })
+    private fun textPage(heading: String, text: String): View {
+        val box = column().apply { gravity = Gravity.CENTER }
+        box.addView(section("Qué puede hacer"))
+        box.addView(title(heading))
+        box.addView(para(text, 17f, Color.WHITE))
         return box
     }
 
-    private fun hudTour(): View {
-        val box = column()
-        val hud = HudView(this).apply {
+    private fun hudPage(focus: HudView.Focus, heading: String, text: String): View {
+        val box = column().apply { gravity = Gravity.CENTER }
+        box.addView(section("El HUD"))
+        box.addView(HudView(this).apply {
             dimOthers = true
+            this.focus = focus
             battery = com.nexus.voice.local.DeviceStatus.battery(this@OnboardingActivity).coerceAtLeast(0)
             notifs = com.nexus.voice.notify.NotifyStore.snapshot().size
             cpu = 62
@@ -223,48 +191,125 @@ class OnboardingActivity : StyledActivity() {
             disk = 71
             media = 0.55f
             net = 25f
-            onCenterTap = {
-                tourStep = (tourStep + 1) % tour.size
-                applyTourStep()
+        }, LinearLayout.LayoutParams(
+            (250 * resources.displayMetrics.density).toInt(),
+            (250 * resources.displayMetrics.density).toInt(),
+        ).apply { gravity = Gravity.CENTER_HORIZONTAL })
+        box.addView(para(heading, 18f, Color.WHITE))
+        box.addView(para(text, 15f, Color.parseColor("#C8CDD2")))
+        return box
+    }
+
+    private fun permissionPages(): List<() -> View> {
+        val pages = mutableListOf<() -> View>()
+
+        val mic = PermissionAsk.has(this, android.Manifest.permission.RECORD_AUDIO)
+        pages.add {
+            permPage(
+                "Micrófono",
+                "Escuchar la palabra de activación y tus comandos.",
+                mic,
+            ) {
+                requestPermissions(
+                    buildList {
+                        add(android.Manifest.permission.RECORD_AUDIO)
+                        if (android.os.Build.VERSION.SDK_INT >= 33) {
+                            add(android.Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    }.toTypedArray(), 1,
+                )
             }
         }
-        tourHud = hud
-        tourStep = 0
-        box.addView(hud, LinearLayout.LayoutParams(
-            (300 * resources.displayMetrics.density).toInt(),
-            (300 * resources.displayMetrics.density).toInt(),
-        ).apply { gravity = Gravity.CENTER_HORIZONTAL })
-        tourText = para("", 15f, Color.WHITE).apply { gravity = Gravity.CENTER }
-        box.addView(tourText)
-        applyTourStep()
+
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            val post = PermissionAsk.has(this, android.Manifest.permission.POST_NOTIFICATIONS)
+            pages.add {
+                permPage("Notificaciones", "Mostrar el aviso del servicio de micrófono.", post) {
+                    requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 2)
+                }
+            }
+        }
+
+        pages.add {
+            permPage(
+                "Leer notificaciones",
+                "Para contarte qué llegó cuando se lo pidas y para responder desde la notificación.",
+                listenerEnabled(),
+            ) {
+                startActivity(Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            }
+        }
+
+        val power = getSystemService(android.os.PowerManager::class.java)
+        pages.add {
+            permPage(
+                "Segundo plano",
+                "Samsung: Ajustes → Batería → Límites de uso en segundo plano, y quita Ivy de \"Apps en suspensión\". Sin esto el sistema corta el micrófono.",
+                power?.isIgnoringBatteryOptimizations(packageName) == true,
+            ) {
+                try {
+                    startActivity(Intent(
+                        android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                        android.net.Uri.parse("package:$packageName"),
+                    ))
+                } catch (e: Exception) {
+                    startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                }
+            }
+        }
+
+        pages.add {
+            permPage(
+                "Cambiar ajustes",
+                "Para la rotación automática. El sistema pide confirmarlo en la pantalla siguiente.",
+                android.provider.Settings.System.canWrite(this),
+            ) {
+                try {
+                    startActivity(Intent(
+                        android.provider.Settings.ACTION_MANAGE_WRITE_SETTINGS,
+                        android.net.Uri.parse("package:$packageName"),
+                    ))
+                } catch (e: Exception) {
+                    startActivity(Intent(android.provider.Settings.ACTION_SETTINGS))
+                }
+            }
+        }
+
+        pages.add {
+            permPage(
+                "Pantalla de inicio",
+                "Opcional por ahora. Sin esto Ivy funciona igual, solo que no reemplaza al launcher: lo abres como una app.",
+                isDefaultLauncher(),
+            ) {
+                if (android.os.Build.VERSION.SDK_INT >= 29) {
+                    val rm = getSystemService(android.app.role.RoleManager::class.java)
+                    if (rm != null) startActivityForResult(
+                        rm.createRequestRoleIntent(android.app.role.RoleManager.ROLE_HOME), 10,
+                    )
+                } else {
+                    startActivity(Intent(android.provider.Settings.ACTION_HOME_SETTINGS))
+                }
+            }
+        }
+
+        return pages
+    }
+
+    private fun permPage(name: String, detail: String, granted: Boolean, action: () -> Unit): View {
+        val box = column().apply { gravity = Gravity.CENTER }
+        box.addView(section("Permisos"))
+        box.addView(title(name))
         box.addView(para(
-            "Mantén pulsado el centro del HUD para abrir los ajustes.",
-            13f, Color.parseColor("#9BA1A6"),
+            if (granted) "Concedido." else "Falta concederlo.",
+            15f, if (granted) Color.parseColor("#30A46C") else Color.parseColor("#9BA1A6"),
         ))
-        box.addView(button("Siguiente: permisos") { show(2) })
+        box.addView(para(detail, 15f, Color.parseColor("#C8CDD2")))
+        if (!granted) box.addView(button("Dar permiso") { action() })
         return box
     }
 
-    private fun permissions(): View {
-        val box = column()
-        box.addView(title("Permisos"))
-        box.addView(para(
-            "Ivy necesita estos permisos para funcionar. Puedes cambiarlos después desde ajustes.",
-            15f, Color.parseColor("#9BA1A6"),
-        ))
-        addPermissionRows(box)
-        box.addView(homeRoleRow())
+    // ---------------------------------------------------------------- descarga
 
-        box.addView(para(
-            "Las descargas siguen solas aunque salgas del asistente.",
-            13f, Color.parseColor("#9BA1A6"),
-        ))
-        startButton = button("Empezar a usar Ivy") { done() }.apply { isEnabled = false }
-        box.addView(startButton)
-        return box
-    }
-
-    /** Barra única: cuántos paquetes están listos y qué porcentaje lleva el actual. */
     private fun downloadsDone(): Boolean {
         val voz = if (Prefs.voiceMujer(this)) "tts-mujer" else "tts"
         return Downloads.ready(this, "") && Downloads.ready(this, voz) &&
@@ -278,79 +323,45 @@ class OnboardingActivity : StyledActivity() {
             Downloads.ready(this, voz),
             Downloads.ready(this, "stt"),
         ).count { it }
-        val current = Downloads.State.current
-        val percent = Downloads.State.percent
         val done = listos == 3
-
-        bar?.progress = if (done) 100 else (listos * 100 / 3)
-        barLabel?.text = when {
-            done -> "Todo descargado"
-            current.isNotEmpty() -> "Descargando $current ${percent.coerceAtLeast(0)}%  ·  $listos de 3"
-            else -> "Preparando descargas  ·  $listos de 3"
-        }
-        startButton?.isEnabled = done
-    }
-
-    // ---------------------------------------------------------------- tour
-
-    private fun applyTourStep() {
-        val (focus, heading, text) = tour[tourStep]
-        tourHud?.focus = focus
-        tourText?.text = "$heading\n$text"
-    }
-
-    private fun refreshTourData() {
-        val hud = tourHud ?: return
-        hud.battery = com.nexus.voice.local.DeviceStatus.battery(this).coerceAtLeast(0)
-        hud.notifs = com.nexus.voice.notify.NotifyStore.snapshot().size
+        bar.progress = if (done) 100 else listos * 100 / 3
+        if (page == pages.lastIndex) nextButton.isEnabled = done
     }
 
     // ---------------------------------------------------------------- ciclo
 
-    private fun done() {
-        Prefs.setOnboarded(this)
-        finish()
-    }
-
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (tab == 2) show(2)
+        goTo(page)   // refresca el estado del permiso
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (tab == 2) show(2)
+        goTo(page)
     }
 
     override fun onResume() {
         super.onResume()
-        if (tab == 2) show(2)          // volvemos de Ajustes: refresca los estados
-        if (tab == 1) {
-            tourHud?.animate = true
-            tourHud?.invalidate()
-            main.removeCallbacks(tourTick)
-            main.postDelayed(tourTick, 3500)
-        }
+        goTo(page)
         main.removeCallbacks(downloadTick)
         main.postDelayed(downloadTick, 300)
     }
 
     override fun onPause() {
-        main.removeCallbacks(tourTick)
         main.removeCallbacks(downloadTick)
-        tourHud?.animate = false
         super.onPause()
     }
 
     override fun onDestroy() {
-        main.removeCallbacks(tourTick)
         main.removeCallbacks(downloadTick)
         super.onDestroy()
     }
 
-    /** El wizard bloquea hasta tener los tres paquetes. */
-    @Deprecated("bloqueo intencional durante la primera descarga")
-    override fun onBackPressed() {
-        if (downloadsDone()) super.onBackPressed()
+    /** Atrás retrocede una página; solo cierra al final y con todo descargado. */
+    private fun back() {
+        if (page > 0) goTo(page - 1) else if (downloadsDone()) finish()
     }
+
+    @Deprecated("bloqueo intencional durante la primera descarga")
+    override fun onBackPressed() = back()
 }

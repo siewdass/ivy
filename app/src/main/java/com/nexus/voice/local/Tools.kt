@@ -2,7 +2,6 @@ package com.nexus.voice.local
 
 import android.content.Context
 import android.provider.ContactsContract
-import android.telephony.SmsManager
 
 /**
  * Un solo ejecutor para todas las herramientas. Da igual si la eligió Needle,
@@ -72,27 +71,56 @@ class Tools(private val context: Context) {
             done()
             return
         }
+        // 1. Si hay una notificación con acción de responder, se contesta por ahí:
+        //    no necesita permiso de SMS y no abre la app de mensajes.
+        val reply = com.nexus.voice.notify.NotifyStore.findReply(contact)
+        if (reply != null) {
+            speak("te pregunté si respondo por ${reply.app} a $contact")
+            done()
+            PermissionAsk.confirm(context, "Responder por ${reply.app}", "\"$text\"") {
+                if (sendReply(reply, text)) speak("mensaje enviado a $contact")
+                else speak("no pude responder, abre la app de mensajes")
+            }
+            return
+        }
+
+        // 2. Sin notificación viva: se abre el compositor con el texto listo.
         val number = findNumber(contact)
         if (number == null) {
             speak("no encuentro a $contact en contactos")
             done()
             return
         }
-        speak("te pregunté si envío el mensaje a $contact")
+        speak("te dejé el mensaje listo para $contact")
         done()
-        PermissionAsk.confirm(context, "Enviar a $contact", "$number\n\n\"$text\"") {
-            if (!PermissionAsk.has(context, android.Manifest.permission.SEND_SMS)) {
-                PermissionAsk.askPermission(context, android.Manifest.permission.SEND_SMS, "mensajes")
-                return@confirm
+        PermissionAsk.confirm(context, "Abrir mensaje a $contact", "$number\n\n\"$text\"") {
+            val intent = android.content.Intent(
+                android.content.Intent.ACTION_SENDTO,
+                android.net.Uri.parse("smsto:$number"),
+            ).apply {
+                putExtra("sms_body", text)
+                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             try {
-                val sms = context.getSystemService(SmsManager::class.java)
-                sms.sendTextMessage(number, null, text, null, null)
-                speak("mensaje enviado a $contact")
+                context.startActivity(intent)
             } catch (e: Exception) {
-                speak("no pude enviar el mensaje")
+                speak("no hay app de mensajes")
             }
         }
+    }
+
+    /** Rellena la acción de respuesta de la notificación y la dispara. */
+    private fun sendReply(reply: com.nexus.voice.notify.NotifyStore.Reply, text: String): Boolean = try {
+        val intent = android.content.Intent()
+        val results = android.os.Bundle()
+        reply.inputs.forEach { input ->
+            if (input.allowFreeFormInput) results.putCharSequence(input.resultKey, text)
+        }
+        android.app.RemoteInput.addResultsToIntent(reply.inputs.toTypedArray(), intent, results)
+        reply.intent.send(context, 0, intent)
+        true
+    } catch (e: Exception) {
+        false
     }
 
     /** Busca por nombre de contacto; devuelve el primer número. */

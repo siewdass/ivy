@@ -150,6 +150,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        Ui.activity = this
         homeTick.run()
         WakeLog.observe(listener)
         // la escucha arranca sola: no depende de recordar un toque
@@ -157,6 +158,7 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        if (Ui.activity === this) Ui.activity = null
         window.decorView.removeCallbacks(homeTick)
         WakeLog.stop(listener)
         super.onPause()
