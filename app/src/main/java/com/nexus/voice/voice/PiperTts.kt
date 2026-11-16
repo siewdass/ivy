@@ -25,6 +25,8 @@ class PiperTts(private val context: Context) {
 
     private val worker = Executors.newSingleThreadExecutor()
     private var engine: OfflineTts? = null
+    /** Frases fijas ya sintetizadas: las respuestas de herramientas suenan al instante. */
+    private val cache = java.util.concurrent.ConcurrentHashMap<String, FloatArray>()
     private var track: AudioTrack? = null
     @Volatile private var cancelled = false
     private val dir: File get() = File(context.filesDir, "tts")
@@ -51,8 +53,10 @@ class PiperTts(private val context: Context) {
                         maxNumSentences = 1,
                     ),
                 )
+                engine?.generate("hola")   // calienta la primera inferencia
                 ready = true
                 onLine("voz propia lista en ${System.currentTimeMillis() - started} ms")
+                warmFixedPhrases()
             } catch (t: Throwable) {
                 onLine("voz propia falló: ${t.message}")
             }
@@ -77,6 +81,41 @@ class PiperTts(private val context: Context) {
         return true
     }
 
+    /** Sintetiza una vez las respuestas fijas más comunes. */
+    private fun warmFixedPhrases() {
+        val tts = engine ?: return
+        val phrases = listOf(
+            "linterna encendida", "linterna apagada", "cámara lista, toca el disparador",
+            "rotación automática encendida", "rotación automática apagada",
+            "mensaje enviado", "listo", "no te escuché", "brillo automático encendido",
+            "brillo automático apagado",
+        )
+        for (p in phrases) {
+            if (cancelled) return
+            runCatching { cache[p] = tts.generate(p).samples }
+        }
+        onLine("frases fijas listas (${cache.size})")
+    }
+
+    /** Trozos cortos: la primera palabra suena antes de sintetizar el resto. */
+    private fun chunks(text: String): List<String> {
+        val words = text.split(" ").filter { it.isNotBlank() }
+        if (words.size <= 10) return listOf(text)
+        val out = mutableListOf<String>()
+        var current = StringBuilder()
+        for (w in words) {
+            current.append(w).append(' ')
+            val longEnough = current.length > 48 || w.endsWith(",") || w.endsWith(".") ||
+                w.endsWith("?") || w.endsWith("!")
+            if (longEnough && current.trim().split(" ").size >= 4) {
+                out.add(current.toString().trim())
+                current = StringBuilder()
+            }
+        }
+        if (current.isNotBlank()) out.add(current.toString().trim())
+        return out
+    }
+
     private fun play(tts: OfflineTts, text: String) {
         val rate = tts.sampleRate()
         val out = AudioTrack.Builder()
@@ -97,12 +136,26 @@ class PiperTts(private val context: Context) {
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build()
         track = out
-        // shortcut: síntesis completa antes de reproducir; el callback JNI de
-        // sherpa exige Integer y la lambda de Kotlin no lo expone. Con RTF ~0.02
-        // la espera es de décimas y evita un crash.
-        val audio = tts.generate(text)
-        if (!cancelled) {
-            out.play()
+        out.play()
+        cache[text.trim()]?.let { samples ->
+            onLine("primer audio en 0 ms (caché)")
+            out.write(samples, 0, samples.size, AudioTrack.WRITE_BLOCKING)
+            out.stop()
+            out.release()
+            track = null
+            return
+        }
+        val started = System.currentTimeMillis()
+        var first = true
+        for (piece in chunks(text)) {
+            if (cancelled) break
+            // shortcut: el callback JNI pide Integer y la lambda de Kotlin no lo
+            // expone, así que se trocea el texto en vez de usar streaming nativo.
+            val audio = tts.generate(piece)
+            if (first) {
+                onLine("primer audio en ${System.currentTimeMillis() - started} ms")
+                first = false
+            }
             out.write(audio.samples, 0, audio.samples.size, AudioTrack.WRITE_BLOCKING)
         }
         out.stop()
