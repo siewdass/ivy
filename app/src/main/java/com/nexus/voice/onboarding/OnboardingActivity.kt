@@ -229,12 +229,11 @@ class OnboardingActivity : StyledActivity() {
     private fun permissionPages(): List<() -> View> {
         val pages = mutableListOf<() -> View>()
 
-        val mic = PermissionAsk.has(this, android.Manifest.permission.RECORD_AUDIO)
         pages.add {
             permPage(
                 "Micrófono",
                 "Escuchar la palabra de activación y tus comandos.",
-                mic,
+                PermissionAsk.has(this, android.Manifest.permission.RECORD_AUDIO),
             ) {
                 requestPermissions(
                     buildList {
@@ -248,9 +247,12 @@ class OnboardingActivity : StyledActivity() {
         }
 
         if (android.os.Build.VERSION.SDK_INT >= 33) {
-            val post = PermissionAsk.has(this, android.Manifest.permission.POST_NOTIFICATIONS)
             pages.add {
-                permPage("Notificaciones", "Mostrar el aviso del servicio de micrófono.", post) {
+                permPage(
+                    "Notificaciones",
+                    "Mostrar el aviso del servicio de micrófono.",
+                    PermissionAsk.has(this, android.Manifest.permission.POST_NOTIFICATIONS),
+                ) {
                     requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 2)
                 }
             }
@@ -266,8 +268,8 @@ class OnboardingActivity : StyledActivity() {
             }
         }
 
-        val power = getSystemService(android.os.PowerManager::class.java)
         pages.add {
+            val power = getSystemService(android.os.PowerManager::class.java)
             permPage(
                 "Segundo plano",
                 "Samsung: Ajustes → Batería → Límites de uso en segundo plano, y quita Ivy de \"Apps en suspensión\". Sin esto el sistema corta el micrófono.",
