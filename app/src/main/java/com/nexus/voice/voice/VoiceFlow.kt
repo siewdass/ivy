@@ -51,10 +51,12 @@ class VoiceFlow(private val context: Context) {
         piper.onLine = { line -> onLine(line) }
         localStt.onLine = { line -> onLine(line) }
         localStt.hotwords = { appWords() }
+        localStt.onLevel = { level -> main.post { onLine("mic %.2f".format(level)) } }
         // nada pesado en el APK: primero se descarga, después se carga
         Thread {
             if (com.nexus.voice.local.Downloads.zip(context, "tts-es.zip", "tts", onLine)) piper.load()
-            if (com.nexus.voice.local.Downloads.zip(context, "stt-es.zip", "stt", onLine)) localStt.load()
+            // el oído se descarga ahora pero se carga recién al primer uso
+            com.nexus.voice.local.Downloads.zip(context, "stt-es.zip", "stt", onLine)
         }.start()
     }
 
@@ -65,7 +67,7 @@ class VoiceFlow(private val context: Context) {
         sentence.setLength(0)
         piper.stop()
         onFlowStart()
-        listen { text -> if (text != null) ask(text) else finish() }
+        listen(onText = { text -> if (text != null) ask(text) else finish() })
     }
 
     /** Debug entry: same path as a spoken command, without the microphone. */
@@ -79,8 +81,19 @@ class VoiceFlow(private val context: Context) {
         ask(text)
     }
 
-    private fun listen(onText: (String?) -> Unit) {
-        if (localStt.ready) {
+    private fun listen(onText: (String?) -> Unit, tries: Int = 0) {
+        if (!localStt.ready && tries == 0) localStt.ensureLoading()
+        if (!localStt.ready) {
+            if (tries == 0) onLine("cargando oído…")
+            if (tries < 40) {
+                main.postDelayed({ if (sessionDone === onText || sessionDone == null) listen(onText, tries + 1) }, 500)
+            } else {
+                onLine("el oído no cargó")
+                finish()
+            }
+            return
+        }
+        if (true) {
             stopListening()
             sessionDone = onText
             onLine("escuchando…")

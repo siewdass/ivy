@@ -26,12 +26,22 @@ class LocalStt(private val context: Context) {
     var hotwords: () -> String = { "" }
 
     var onLine: (String) -> Unit = {}
+    var onLevel: (Float) -> Unit = {}
 
     private val worker = Executors.newSingleThreadExecutor()
     private var rec: OnlineRecognizer? = null
     private val dir: File get() = File(context.filesDir, "stt")
 
     @Volatile private var listening = false
+
+    private var loading = false
+
+    /** Carga el modelo solo cuando hace falta: el arranque no espera 150 MB. */
+    fun ensureLoading() {
+        if (ready || loading) return
+        loading = true
+        load()
+    }
 
     fun load() {
         worker.execute {
@@ -62,6 +72,8 @@ class LocalStt(private val context: Context) {
                 onLine("oído propio listo en ${System.currentTimeMillis() - t0} ms")
             } catch (t: Throwable) {
                 onLine("oído propio falló: ${t.message}")
+            } finally {
+                loading = false
             }
         }
     }
@@ -74,33 +86,53 @@ class LocalStt(private val context: Context) {
         Thread({
             var mic: AudioRecord? = null
             try {
-                val stream = engine.createStream(hotwords())
+                onLine("stt: creando stream")
+                // shortcut: createStream(términos) se cuelga con muchas palabras; vacío hasta medir el formato
+                val stream = engine.createStream("")
+                onLine("stt: stream listo")
                 val min = AudioRecord.getMinBufferSize(
                     16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
                 )
-                mic = AudioRecord(
-                    MediaRecorder.AudioSource.VOICE_RECOGNITION, 16000,
-                    AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
-                    maxOf(min, 16000 * 2),
-                )
-                if (mic.state != AudioRecord.STATE_INITIALIZED) {
-                    onError("micrófono no disponible")
+                mic = try {
+                    AudioRecord(
+                        MediaRecorder.AudioSource.MIC, 16000,
+                        AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
+                        maxOf(min, 16000 * 2),
+                    )
+                } catch (t: Throwable) {
+                    null
+                }
+                if (mic == null || mic.state != AudioRecord.STATE_INITIALIZED) {
+                    runCatching { mic?.release() }
+                    mic = null
+                    onError("micrófono no disponible (fuente MIC)")
                     return@Thread
                 }
+                onLine("stt: mic inicializado")
                 mic.startRecording()
+                onLine("mic abierto (${mic.audioSource}, ${mic.sampleRate} Hz)")
                 val buf = ShortArray(1600) // 100 ms
+                var silentReads = 0
                 val started = System.currentTimeMillis()
                 var lastText = ""
                 var lastVoice = started
+                var lastLevelAt = started
                 while (listening) {
                     if (System.currentTimeMillis() - started > 12000) break
                     val read = mic.read(buf, 0, buf.size)
                     if (read <= 0) {
+                        if (++silentReads == 10) onLine("el micrófono no entrega audio ($read)")
                         Thread.sleep(20)
                         continue
                     }
+                    silentReads = 0
                     val samples = FloatArray(read) { buf[it] / 32768f }
-                    if (samples.any { kotlin.math.abs(it) > 0.02f }) lastVoice = System.currentTimeMillis()
+                    val peak = samples.maxOf { kotlin.math.abs(it) }
+                    if (peak > 0.02f) lastVoice = System.currentTimeMillis()
+                    if (System.currentTimeMillis() - (lastLevelAt) > 400) {
+                        lastLevelAt = System.currentTimeMillis()
+                        onLevel(peak)
+                    }
                     stream.acceptWaveform(samples, 16000)
                     while (engine.isReady(stream)) engine.decode(stream)
                     val text = engine.getResult(stream).text
@@ -151,7 +183,10 @@ class LocalStt(private val context: Context) {
                     continue
                 }
                 val t0 = System.nanoTime()
-                val stream = engine.createStream(hotwords())
+                onLine("stt: creando stream")
+                // shortcut: createStream(términos) se cuelga con muchas palabras; vacío hasta medir el formato
+                val stream = engine.createStream("")
+                onLine("stt: stream listo")
                 stream.acceptWaveform(pcm.second, pcm.first)
                 stream.inputFinished()
                 while (engine.isReady(stream)) engine.decode(stream)
