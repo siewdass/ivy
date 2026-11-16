@@ -29,6 +29,7 @@ import kotlin.math.abs
  */
 class OnboardingActivity : StyledActivity() {
 
+    private lateinit var sectionView: TextView
     private lateinit var stage: FrameLayout
     private lateinit var dots: TextView
     private lateinit var nextButton: Button
@@ -98,6 +99,22 @@ class OnboardingActivity : StyledActivity() {
         }
 
         pages = buildPages()
+
+        sectionView = TextView(this).apply {
+            textSize = 16f
+            setTextColor(Color.parseColor("#6B7280"))
+            setPadding(0, 0, 0, 8)
+        }
+        root.addView(sectionView)
+
+        bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 0
+            progressTintList = android.content.res.ColorStateList.valueOf(HudView.Palette.CYAN.main)
+            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#12262E"))
+        }
+        root.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 6))
+
         stage = SwipeFrame(this)
         root.addView(stage, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
@@ -117,12 +134,6 @@ class OnboardingActivity : StyledActivity() {
             }
         }
         root.addView(nextButton)
-
-        bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-            max = 100
-            progress = 0
-        }
-        root.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 6))
 
         setContentView(root)
 
@@ -148,7 +159,8 @@ class OnboardingActivity : StyledActivity() {
         val target = index.coerceIn(0, pages.lastIndex)
         val back = target < page
         page = target
-        val (_, build) = pages[page]
+        val (sectionName, build) = pages[page]
+        sectionView.text = sectionName
         stage.removeAllViews()
 
         val body = ScrollView(this).apply { isFillViewport = true; addView(build()) }
@@ -163,16 +175,8 @@ class OnboardingActivity : StyledActivity() {
         refreshDownloads()
     }
 
-    private fun section(title: String) = TextView(this).apply {
-        text = title
-        textSize = 13f
-        setTextColor(Color.parseColor("#6B7280"))
-        setPadding(0, 0, 0, 12)
-    }
-
     private fun textPage(heading: String, text: String): View {
         val box = column().apply { gravity = Gravity.CENTER }
-        box.addView(section("Qué puede hacer"))
         box.addView(title(heading))
         box.addView(para(text, 17f, Color.WHITE))
         return box
@@ -180,7 +184,6 @@ class OnboardingActivity : StyledActivity() {
 
     private fun hudPage(focus: HudView.Focus, heading: String, text: String): View {
         val box = column().apply { gravity = Gravity.CENTER }
-        box.addView(section("El HUD"))
         box.addView(HudView(this).apply {
             dimOthers = true
             this.focus = focus
@@ -297,7 +300,6 @@ class OnboardingActivity : StyledActivity() {
 
     private fun permPage(name: String, detail: String, granted: Boolean, action: () -> Unit): View {
         val box = column().apply { gravity = Gravity.CENTER }
-        box.addView(section("Permisos"))
         box.addView(title(name))
         box.addView(para(
             if (granted) "Concedido." else "Falta concederlo.",
