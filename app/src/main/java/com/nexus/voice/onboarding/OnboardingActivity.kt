@@ -13,7 +13,6 @@ import android.view.ViewGroup
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import com.nexus.voice.HudView
@@ -34,7 +33,8 @@ class OnboardingActivity : StyledActivity() {
     private lateinit var stage: FrameLayout
     private lateinit var dots: TextView
     private lateinit var nextButton: Button
-    private lateinit var bar: ProgressBar
+    private lateinit var barFill: View
+    private lateinit var barRest: View
 
     private var page = 0
     private var pages: List<Pair<String, () -> View>> = emptyList()
@@ -120,13 +120,14 @@ class OnboardingActivity : StyledActivity() {
             setPadding(0, 0, 0, 10)
         })
 
-        bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-            max = 100
-            progress = 0
-            progressTintList = android.content.res.ColorStateList.valueOf(HudView.Palette.CYAN.alt)
-            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(HudView.Palette.CYAN.dim)
-        }
-        root.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 6))
+        // barra dibujada a mano: pista opaca + relleno cyan, el tint del tema no pinta el fondo
+        barFill = View(this).apply { setBackgroundColor(HudView.Palette.CYAN.alt) }
+        barRest = View(this).apply { setBackgroundColor(Color.parseColor("#1B4A5A")) }
+        root.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(barFill, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0f))
+            addView(barRest, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 8))
 
         stage = SwipeFrame(this)
         root.addView(stage, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
@@ -348,7 +349,12 @@ class OnboardingActivity : StyledActivity() {
             Downloads.ready(this, "stt"),
         ).count { it }
         val done = listos == 3
-        bar.progress = if (done) 100 else listos * 100 / 3
+        val parcial = Downloads.State.percent.coerceIn(0, 100) / 100f
+        val fraccion = if (done) 1f else ((listos + parcial) / 3f).coerceIn(0f, 1f)
+        barFill.layoutParams = (barFill.layoutParams as LinearLayout.LayoutParams)
+            .apply { weight = fraccion }
+        barRest.layoutParams = (barRest.layoutParams as LinearLayout.LayoutParams)
+            .apply { weight = 1f - fraccion }
         if (page == pages.lastIndex) nextButton.isEnabled = done
     }
 
