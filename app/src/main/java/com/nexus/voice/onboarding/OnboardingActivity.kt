@@ -30,6 +30,7 @@ import kotlin.math.abs
 class OnboardingActivity : StyledActivity() {
 
     private lateinit var sectionView: TextView
+    private lateinit var brandView: TextView
     private lateinit var stage: FrameLayout
     private lateinit var dots: TextView
     private lateinit var nextButton: Button
@@ -100,12 +101,24 @@ class OnboardingActivity : StyledActivity() {
 
         pages = buildPages()
 
-        sectionView = TextView(this).apply {
-            textSize = 20f
-            setTextColor(Color.parseColor("#9BA1A6"))
-            setPadding(0, 0, 0, 10)
+        brandView = TextView(this).apply {
+            text = "Ivy"
+            textSize = 34f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(HudView.Palette.CYAN.alt)
         }
-        root.addView(sectionView)
+        sectionView = TextView(this).apply {
+            textSize = 22f
+            setTextColor(Color.parseColor("#9BA1A6"))
+            gravity = Gravity.END
+        }
+        root.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(brandView, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(sectionView, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            setPadding(0, 0, 0, 10)
+        })
 
         bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
@@ -149,9 +162,9 @@ class OnboardingActivity : StyledActivity() {
 
     private fun buildPages(): List<Pair<String, () -> View>> {
         val list = mutableListOf<Pair<String, () -> View>>()
-        caps.forEach { (heading, text) -> list.add("Ivy: Acciones" to { textPage(heading, text) }) }
-        tour.forEach { (focus, heading, text) -> list.add("Ivy: Monitoreo" to { hudPage(focus, heading, text) }) }
-        permissionPages().forEach { list.add("Ivy: Permisos" to it) }
+        caps.forEach { (heading, text) -> list.add("Acciones" to { textPage(heading, text) }) }
+        tour.forEach { (focus, heading, text) -> list.add("Monitoreo" to { hudPage(focus, heading, text) }) }
+        permissionPages().forEach { list.add("Permisos" to it) }
         return list
     }
 
