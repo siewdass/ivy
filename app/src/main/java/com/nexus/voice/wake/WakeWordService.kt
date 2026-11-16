@@ -34,6 +34,7 @@ class WakeWordService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        com.nexus.voice.Diag.init(this)
         startForegroundWithNotification()
     }
 

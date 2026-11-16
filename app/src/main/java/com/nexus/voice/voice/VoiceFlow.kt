@@ -54,10 +54,29 @@ class VoiceFlow(private val context: Context) {
         localStt.onLevel = { level -> main.post { onLine("mic %.2f".format(level)) } }
         // nada pesado en el APK: primero se descarga, después se carga
         Thread {
-            if (com.nexus.voice.local.Downloads.zip(context, "tts-es.zip", "tts", onLine)) piper.load()
-            // el oído se descarga ahora pero se carga recién al primer uso
-            com.nexus.voice.local.Downloads.zip(context, "stt-es.zip", "stt", onLine)
+            syncVoice()
+            // el oído se carga al arrancar y queda en memoria: el primer "ivy" no espera
+            if (com.nexus.voice.local.Downloads.zip(context, "stt-es.zip", "stt", onLine)) localStt.load()
         }.start()
+    }
+
+    private var loadedMujer: Boolean? = null
+    private var loadingVoice = false
+
+    /** Descarga y carga la voz elegida en Prefs; si cambió, recarga. */
+    @Synchronized
+    fun syncVoice() {
+        val mujer = com.nexus.voice.Prefs.voiceMujer(context)
+        if (loadingVoice) return
+        if (loadedMujer == mujer && (piper.ready || piper.loading)) return
+        loadingVoice = true
+        loadedMujer = mujer
+        piper.stop()
+        val zip = if (mujer) "tts-es-mujer.zip" else "tts-es.zip"
+        val folder = if (mujer) "tts-mujer" else "tts"
+        val ok = com.nexus.voice.local.Downloads.zip(context, zip, folder, onLine)
+        if (ok) piper.load(mujer) else loadedMujer = null
+        loadingVoice = false
     }
 
     fun handle() {
@@ -337,6 +356,15 @@ class VoiceFlow(private val context: Context) {
             while (!localStt.ready && System.currentTimeMillis() < deadline) Thread.sleep(200)
             localStt.bench(onResult)
         }.start()
+    }
+
+    companion object {
+        /** Una sola instancia: si el HUD se recrea, los modelos siguen cargados. */
+        @Volatile private var shared: VoiceFlow? = null
+
+        fun get(context: android.content.Context): VoiceFlow = shared ?: synchronized(this) {
+            shared ?: VoiceFlow(context.applicationContext).also { shared = it }
+        }
     }
 
     fun shutdown() {

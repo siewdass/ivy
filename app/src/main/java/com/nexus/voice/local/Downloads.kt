@@ -38,7 +38,8 @@ object Downloads {
             onLine("$file listo")
             true
         } catch (e: Exception) {
-            target.deleteRecursively()
+            // el paquete del wake va a files/ raíz: borrar todo ahí se llevaría el resto
+            if (dir.isNotEmpty()) target.deleteRecursively()
             temp.delete()
             onLine("no pude bajar $file: ${e.message}")
             false

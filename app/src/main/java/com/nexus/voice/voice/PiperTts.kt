@@ -29,14 +29,21 @@ class PiperTts(private val context: Context) {
     private val cache = java.util.concurrent.ConcurrentHashMap<String, FloatArray>()
     private var track: AudioTrack? = null
     @Volatile private var cancelled = false
-    private val dir: File get() = File(context.filesDir, "tts")
+    private val dir: File get() = File(context.filesDir, if (mujer) "tts-mujer" else "tts")
+    @Volatile private var mujer = true
+    @Volatile var loading = false
+        private set
 
-    fun load() {
+    fun load(mujer: Boolean) {
+        this.mujer = mujer
+        cancelled = false
+        loading = true
+        cache.clear()
         worker.execute {
             val started = System.currentTimeMillis()
             try {
                 if (!File(dir, "model.int8.onnx").exists()) {
-                    onLine("voz no descargada")
+                    onLine("voz no descargada (${if (mujer) "mujer" else "hombre"})")
                     return@execute
                 }
                 engine = OfflineTts(
@@ -59,6 +66,8 @@ class PiperTts(private val context: Context) {
                 warmFixedPhrases()
             } catch (t: Throwable) {
                 onLine("voz propia falló: ${t.message}")
+            } finally {
+                loading = false
             }
         }
     }

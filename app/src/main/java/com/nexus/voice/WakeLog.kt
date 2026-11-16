@@ -8,6 +8,7 @@ object WakeLog {
 
     fun add(line: String) {
         android.util.Log.d("Nexus", line)
+        Diag.add(line)
         listeners.forEach { it(line) }
     }
 

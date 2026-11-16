@@ -25,7 +25,7 @@ class MainActivity : Activity() {
     private var listening = false
     /** Hay un flujo de voz en curso: el wake no debe retomar el micrófono hasta que termine. */
     private var flowActive = false
-    private val voice by lazy { VoiceFlow(this) }
+    private val voice by lazy { VoiceFlow.get(this) }
     private val listener: (String) -> Unit = { line -> runOnUiThread { appendLog(line) } }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -78,6 +78,7 @@ class MainActivity : Activity() {
         root.addView(logView)
         if (BuildConfig.DEBUG) root.addView(textInput())
         setContentView(root)
+        Diag.init(this)
         immersive()
 
         orb.setOnClickListener { toggle() }
@@ -102,6 +103,7 @@ class MainActivity : Activity() {
         // el wake tiene que despertar la app aunque esté en segundo plano
         WakeSignal.listener = { runOnUiThread { voice.handle() } }
         voice.brain.load()
+        Thread { voice.syncVoice() }.start()
         Thread {
             com.nexus.voice.local.ModelStore.ensure(this) { line -> runOnUiThread { appendLog(line) } }
         }.start()
@@ -177,7 +179,6 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         WakeSignal.listener = null
-        voice.shutdown()
         super.onDestroy()
     }
 
@@ -316,6 +317,7 @@ class MainActivity : Activity() {
 
     private fun appendLog(line: String) {
         android.util.Log.d("Nexus", line)
+        Diag.add(line)
         val lines = (logView.text.toString().split("\n") + line).filter { it.isNotBlank() }
         logView.text = lines.takeLast(8).joinToString("\n")
     }

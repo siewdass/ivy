@@ -126,8 +126,22 @@ class OnboardingActivity : Activity() {
         box.addView(para(
             "Para hablar: toca la pantalla o di la palabra de activación.",
             15f, Color.parseColor("#9BA1A6")))
+        box.addView(para("Voz", 15f, Color.parseColor("#9BA1A6")))
+        val mujer = Prefs.voiceMujer(this)
+        box.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            addView(button(if (mujer) "Mujer ✓" else "Mujer") { setVoice(true) })
+            addView(button(if (!mujer) "Hombre ✓" else "Hombre") { setVoice(false) })
+        })
         box.addView(button("Continuar") { show(1) })
         return box
+    }
+
+    private fun setVoice(mujer: Boolean) {
+        Prefs.setVoiceMujer(this, mujer)
+        show(0)
+        Thread { com.nexus.voice.voice.VoiceFlow.get(this).syncVoice() }.start()
     }
 
     private fun permissions(): View {
@@ -204,6 +218,7 @@ class OnboardingActivity : Activity() {
             }
         })
 
+        box.addView(button("Compartir registros") { shareLogs() })
         box.addView(button("Siguiente: el HUD") { show(2) })
         return box
     }
@@ -255,6 +270,15 @@ class OnboardingActivity : Activity() {
         orientation = LinearLayout.VERTICAL
         gravity = Gravity.CENTER_HORIZONTAL
         setPadding(0, 32, 0, 0)
+    }
+
+    private fun shareLogs() {
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "Registros de Ivy")
+            putExtra(Intent.EXTRA_TEXT, com.nexus.voice.Diag.text(this@OnboardingActivity))
+        }
+        startActivity(Intent.createChooser(send, "Compartir registros"))
     }
 
     private fun title(t: String) = TextView(this).apply {
