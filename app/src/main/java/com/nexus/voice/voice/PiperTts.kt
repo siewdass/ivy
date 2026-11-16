@@ -94,10 +94,7 @@ class PiperTts(private val context: Context) {
     private fun warmFixedPhrases() {
         val tts = engine ?: return
         val phrases = listOf(
-            "linterna encendida", "linterna apagada", "cámara lista, toca el disparador",
-            "rotación automática encendida", "rotación automática apagada",
-            "mensaje enviado", "listo", "no te escuché", "brillo automático encendido",
-            "brillo automático apagado",
+            "linterna encendida", "linterna apagada", "listo", "no te escuché", "mensaje enviado",
         )
         for (p in phrases) {
             if (cancelled) return

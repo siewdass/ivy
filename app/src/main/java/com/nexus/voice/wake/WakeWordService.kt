@@ -25,6 +25,8 @@ class WakeWordService : Service() {
 
     private var thread: Thread? = null
     @Volatile private var running = false
+    /** En pausa por un turno de voz: suelta el micrófono pero mantiene los modelos. */
+    @Volatile private var paused = false
     private var detector: WakeWordDetector? = null
     private var record: AudioRecord? = null
     private var dumpUntil = 0L
@@ -39,6 +41,10 @@ class WakeWordService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.getStringExtra("action")) {
+            "pause" -> { paused = true; return START_STICKY }
+            "resume" -> paused = false
+        }
         intent?.getStringExtra("wav")?.let { replay(it); return START_NOT_STICKY }
         intent?.getStringExtra("tcp")?.let { startTcp(); return START_STICKY }
         intent?.getStringExtra("dump")?.let { dumpUntil = System.currentTimeMillis() + 12_000 }
@@ -68,47 +74,37 @@ class WakeWordService : Service() {
                 vibrate()
                 WakeSignal.emit(score)
             }
-            val min = AudioRecord.getMinBufferSize(
-                WakeWordDetector.SAMPLE_RATE,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT,
-            )
-            val rec = AudioRecord(
-                MediaRecorder.AudioSource.MIC,
-                WakeWordDetector.SAMPLE_RATE,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT,
-                maxOf(min, WakeWordDetector.CHUNK * 2 * 4),
-            )
-            record = rec
-            if (rec.state != AudioRecord.STATE_INITIALIZED) {
-                WakeLog.add("micrófono no disponible (estado ${rec.state})")
-                running = false
-                rec.release()
-                return
-            }
-            rec.startRecording()
-            if (rec.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
-                WakeLog.add("el micrófono no arrancó (${rec.recordingState})")
-                running = false
-                rec.release()
-                return
-            }
-            WakeLog.add("escuchando")
-
             val buffer = ShortArray(WakeWordDetector.CHUNK)
             var lastLevel = 0L
             var silentReads = 0
+            var announced = false
             while (running) {
+                // el turno de voz necesita el micrófono: se suelta y se retoma sin recargar modelos
+                if (paused) {
+                    closeMic()
+                    Thread.sleep(60)
+                    continue
+                }
+                val rec = record ?: openMic()
+                if (rec == null) {
+                    Thread.sleep(300)
+                    continue
+                }
+                if (!announced) {
+                    announced = true
+                    WakeLog.add("escuchando")
+                }
                 val read = rec.read(buffer, 0, buffer.size)
                 if (read <= 0) {
                     silentReads++
                     if (silentReads == 50) WakeLog.add("el micrófono no entrega audio ($read)")
-                } else {
-                    silentReads = 0
-                    detector?.feed(buffer, read)
-                    com.nexus.voice.local.AudioBus.push(buffer, read)
+                    if (silentReads > 80) closeMic()   // reintenta abrirlo
+                    Thread.sleep(20)
+                    continue
                 }
+                silentReads = 0
+                detector?.feed(buffer, read)
+                com.nexus.voice.local.AudioBus.push(buffer, read)
                 // debug: dump raw mic PCM so it can be scored offline
                 if (dumpUntil > 0) {
                     val now = System.currentTimeMillis()
@@ -132,16 +128,54 @@ class WakeWordService : Service() {
                     android.util.Log.d("Nexus", "mic pico ${buffer.maxOf { kotlin.math.abs(it.toInt()) }}")
                 }
             }
-            rec.stop()
-            rec.release()
         } catch (e: Exception) {
             android.util.Log.e("Nexus", "wake loop falló", e)
             WakeLog.add("error de audio: $e")
         } finally {
+            closeMic()
             running = false
             detector?.close()
             detector = null
         }
+    }
+
+    private fun openMic(): AudioRecord? {
+        val min = AudioRecord.getMinBufferSize(
+            WakeWordDetector.SAMPLE_RATE,
+            AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT,
+        )
+        val rec = try {
+            AudioRecord(
+                MediaRecorder.AudioSource.MIC,
+                WakeWordDetector.SAMPLE_RATE,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+                maxOf(min, WakeWordDetector.CHUNK * 2 * 4),
+            )
+        } catch (t: Throwable) {
+            null
+        }
+        if (rec == null || rec.state != AudioRecord.STATE_INITIALIZED) {
+            WakeLog.add("micrófono no disponible (${rec?.state ?: -1})")
+            runCatching { rec?.release() }
+            return null
+        }
+        rec.startRecording()
+        if (rec.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+            WakeLog.add("el micrófono no arrancó (${rec.recordingState})")
+            rec.release()
+            return null
+        }
+        record = rec
+        return rec
+    }
+
+    private fun closeMic() {
+        val rec = record ?: return
+        record = null
+        runCatching { rec.stop() }
+        runCatching { rec.release() }
     }
 
     /** Debug: run a 16 kHz mono WAV through the detector, no microphone involved. */
@@ -239,8 +273,9 @@ class WakeWordService : Service() {
     }
 
     override fun onDestroy() {
-        WakeLog.add("micrófono libre")
         running = false
+        paused = false
+        closeMic()
         thread?.join(500)
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()

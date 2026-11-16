@@ -90,11 +90,12 @@ class MainActivity : Activity() {
         orb.setOnLongClickListener(reopen)
         root.setOnLongClickListener(reopen)
 
-        voice.onLine = { line -> runOnUiThread { appendLog(line) } }
-        voice.brain.status = { line -> runOnUiThread { appendLog(line) } }
+        // todo pasa por WakeLog: un solo sitio escribe el archivo y la pantalla
+        voice.onLine = { WakeLog.add(it) }
+        voice.brain.status = { WakeLog.add(it) }
         voice.onFlowStart = {
             flowActive = true
-            stopWake()
+            pauseWake()
         }
         voice.onFlowEnd = {
             flowActive = false
@@ -105,7 +106,7 @@ class MainActivity : Activity() {
         voice.brain.load()
         Thread { voice.syncVoice() }.start()
         Thread {
-            com.nexus.voice.local.ModelStore.ensure(this) { line -> runOnUiThread { appendLog(line) } }
+            com.nexus.voice.local.ModelStore.ensure(this) { line -> WakeLog.add(line) }
         }.start()
         intent?.getStringExtra("cmd")?.let { voice.runText(it) }
         intent?.getStringExtra("wav")?.let {
@@ -203,14 +204,24 @@ class MainActivity : Activity() {
             android.content.pm.PackageManager.PERMISSION_GRANTED
         ) return false
         return try {
-            startForegroundService(Intent(this, WakeWordService::class.java))
+            startForegroundService(
+                Intent(this, WakeWordService::class.java).putExtra("action", "resume")
+            )
             listening = true
             orb.active = true
             true
         } catch (e: Exception) {
-            appendLog("no pude escuchar: ${e.message}")
+            WakeLog.add("no pude escuchar: ${e.message}")
             false
         }
+    }
+
+    /** Suelta el micrófono para el turno de voz sin descargar los modelos del wake. */
+    private fun pauseWake() {
+        if (!listening) return
+        startService(Intent(this, WakeWordService::class.java).putExtra("action", "pause"))
+        listening = false
+        orb.active = false
     }
 
     private fun stopWake() {
@@ -315,9 +326,8 @@ class MainActivity : Activity() {
         voice.runText(text)
     }
 
+    /** Solo pantalla: el archivo lo escribe WakeLog, un único punto. */
     private fun appendLog(line: String) {
-        android.util.Log.d("Nexus", line)
-        Diag.add(line)
         val lines = (logView.text.toString().split("\n") + line).filter { it.isNotBlank() }
         logView.text = lines.takeLast(8).joinToString("\n")
     }

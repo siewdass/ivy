@@ -13,7 +13,7 @@ object WakeLog {
     }
 
     fun observe(listener: (String) -> Unit) {
-        listeners.add(listener)
+        if (!listeners.contains(listener)) listeners.add(listener)
     }
 
     fun stop(listener: (String) -> Unit) {

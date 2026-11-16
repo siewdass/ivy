@@ -21,6 +21,7 @@ object Downloads {
 
     private fun marker(dir: String) = if (dir.isEmpty()) ".wake-ok" else MARKER
 
+    @Synchronized
     fun zip(context: Context, file: String, dir: String, onLine: (String) -> Unit): Boolean {
         if (ready(context, dir)) return true
         val base = BuildConfig.MODEL_BASE_URL.trimEnd('/')

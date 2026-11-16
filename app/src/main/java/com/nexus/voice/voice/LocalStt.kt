@@ -36,14 +36,13 @@ class LocalStt(private val context: Context) {
 
     private var loading = false
 
-    /** Carga el modelo solo cuando hace falta: el arranque no espera 150 MB. */
-    fun ensureLoading() {
+    fun ensureLoading() = load()
+
+    /** Idempotente: si ya está cargado o cargando, no hace nada. */
+    @Synchronized
+    fun load() {
         if (ready || loading) return
         loading = true
-        load()
-    }
-
-    fun load() {
         worker.execute {
             val t0 = System.currentTimeMillis()
             try {
@@ -93,14 +92,22 @@ class LocalStt(private val context: Context) {
                 val min = AudioRecord.getMinBufferSize(
                     16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
                 )
-                mic = try {
-                    AudioRecord(
-                        MediaRecorder.AudioSource.MIC, 16000,
-                        AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
-                        maxOf(min, 16000 * 2),
-                    )
-                } catch (t: Throwable) {
-                    null
+                // el wake acaba de soltar el micrófono: reintentar un par de veces
+                var tries = 0
+                while (tries < 4) {
+                    mic = try {
+                        AudioRecord(
+                            MediaRecorder.AudioSource.MIC, 16000,
+                            AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
+                            maxOf(min, 16000 * 2),
+                        )
+                    } catch (t: Throwable) {
+                        null
+                    }
+                    if (mic?.state == AudioRecord.STATE_INITIALIZED) break
+                    runCatching { mic?.release() }
+                    tries++
+                    Thread.sleep(150)
                 }
                 if (mic == null || mic.state != AudioRecord.STATE_INITIALIZED) {
                     runCatching { mic?.release() }
