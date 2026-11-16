@@ -18,6 +18,13 @@ object LocalParser {
         "notifications", "whats new",
     )
 
+    private val TIME = listOf(
+        "que hora es", "que horas son", "dime la hora", "hora es", "what time",
+    )
+    private val DATE = listOf(
+        "que dia es", "que dia estamos", "fecha de hoy", "que fecha", "what day", "what date",
+    )
+
     private val STATUS = listOf(
         "bateria", "battery", "cuanta carga", "nivel de carga", "wifi", "senal",
         "estado del telefono", "estado del dispositivo", "como esta el telefono",
@@ -78,6 +85,8 @@ object LocalParser {
             }
         }
 
+        if (TIME.any { t.contains(it) }) return ToolCall("time")
+        if (DATE.any { t.contains(it) }) return ToolCall("date")
         if (NOTIFICATIONS.any { t.contains(it) }) return ToolCall("notifications")
         if (STATUS.any { t.contains(it) }) return ToolCall("status")
 

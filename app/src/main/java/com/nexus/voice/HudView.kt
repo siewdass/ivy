@@ -42,6 +42,40 @@ class HudView(context: Context) : View(context) {
     var focus = Focus.ALL
     var dimOthers = false   // solo el tour lo usa; el home queda igual
 
+    /** Solo el centro del orbe responde: el resto de la pantalla no hace nada. */
+    var onCenterTap: (() -> Unit)? = null
+    var onCenterLongPress: (() -> Unit)? = null
+
+    private val gestures = android.view.GestureDetector(
+        context,
+        object : android.view.GestureDetector.SimpleOnGestureListener() {
+            override fun onSingleTapUp(e: android.view.MotionEvent): Boolean {
+                onCenterTap?.invoke()
+                return true
+            }
+
+            override fun onLongPress(e: android.view.MotionEvent) {
+                onCenterLongPress?.invoke()
+            }
+        },
+    )
+
+    override fun onTouchEvent(event: android.view.MotionEvent): Boolean {
+        if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
+            val r = min(width, height) / 2f
+            val dx = event.x - width / 2f
+            val dy = event.y - height / 2f
+            if (dx * dx + dy * dy > r * r * 0.32f) return false   // fuera del centro
+        }
+        isPressed = true
+        if (event.actionMasked == android.view.MotionEvent.ACTION_UP ||
+            event.actionMasked == android.view.MotionEvent.ACTION_CANCEL
+        ) isPressed = false
+        // el detector no consume ACTION_DOWN, así que hay que devolver true igual
+        gestures.onTouchEvent(event)
+        return true
+    }
+
     private val t0 = System.currentTimeMillis()
     private val MEDIA = 0xFFFF7AB8.toInt()
     private val MIC = 0xFFC6F04A.toInt()

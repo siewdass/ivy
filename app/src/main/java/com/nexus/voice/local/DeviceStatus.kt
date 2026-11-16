@@ -47,6 +47,25 @@ object DeviceStatus {
     }
 
     /** Spoken version for the voice action. */
+    /** Hora en palabras, sin depender de la nube. */
+    fun clock(): String {
+        val now = java.util.Calendar.getInstance()
+        val hour = now.get(java.util.Calendar.HOUR_OF_DAY)
+        val minute = now.get(java.util.Calendar.MINUTE)
+        val h12 = if (hour % 12 == 0) 12 else hour % 12
+        val part = when {
+            hour < 12 -> "de la mañana"
+            hour < 20 -> "de la tarde"
+            else -> "de la noche"
+        }
+        return if (minute == 0) "son las $h12 en punto $part" else "son las $h12 y $minute $part"
+    }
+
+    fun date(): String {
+        val fmt = java.text.SimpleDateFormat("EEEE d 'de' MMMM", java.util.Locale("es", "ES"))
+        return "hoy es ${fmt.format(java.util.Date())}"
+    }
+
     fun spoken(context: Context): String {
         val battery = battery(context)
         val level = when {

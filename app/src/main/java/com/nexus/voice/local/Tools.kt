@@ -37,6 +37,10 @@ class Tools(private val context: Context) {
 
             "status" -> answer(speak, done) { DeviceStatus.spoken(context) }
 
+            "time" -> answer(speak, done) { DeviceStatus.clock() }
+
+            "date" -> answer(speak, done) { DeviceStatus.date() }
+
             "send_message" -> sendMessage(call, speak, done)
 
             else -> {

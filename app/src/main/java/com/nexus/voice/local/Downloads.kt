@@ -13,6 +13,12 @@ import java.util.zip.ZipInputStream
  */
 object Downloads {
 
+    /** Progreso visible en el wizard: cuántos paquetes están listos y cuál baja. */
+    object State {
+        @Volatile var current = ""
+        @Volatile var percent = -1
+    }
+
     private const val MARKER = ".ok"
 
     /** true si el paquete ya está descomprimido. dir vacío = files/ (wake). */
@@ -31,17 +37,23 @@ object Downloads {
         }
         val target = if (dir.isEmpty()) context.filesDir else File(context.filesDir, dir)
         val temp = File(context.cacheDir, file)
+        State.current = file
+        State.percent = 0
         return try {
             download("$base/$file", temp, onLine)
             unzip(temp, target)
             temp.delete()
             File(target, marker(dir)).writeText("ok")
+            State.current = ""
+            State.percent = -1
             onLine("$file listo")
             true
         } catch (e: Exception) {
             // el paquete del wake va a files/ raíz: borrar todo ahí se llevaría el resto
             if (dir.isNotEmpty()) target.deleteRecursively()
             temp.delete()
+            State.current = ""
+            State.percent = -1
             onLine("no pude bajar $file: ${e.message}")
             false
         }
@@ -68,6 +80,7 @@ object Downloads {
                         val pct = (done * 100 / total).toInt() / 10 * 10
                         if (pct >= lastPct + 10) {
                             lastPct = pct
+                            State.percent = pct
                             onLine("descargando ${target.name} $pct%")
                         }
                     }

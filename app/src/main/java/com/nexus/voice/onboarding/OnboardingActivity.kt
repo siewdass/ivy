@@ -1,31 +1,28 @@
 package com.nexus.voice.onboarding
 
-import android.app.Activity
-import android.app.NotificationManager
-import android.app.role.RoleManager
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
-import android.os.Build
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
-import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import com.nexus.voice.HudView
 import com.nexus.voice.Prefs
+import com.nexus.voice.StyledActivity
+import com.nexus.voice.local.Downloads
+import kotlin.math.roundToInt
 
-/** Primer arranque: qué es Ivy, permisos reales y tour del HUD. */
-class OnboardingActivity : Activity() {
+/** Primer arranque: qué puede hacer Ivy, el HUD y permisos. Se muestra una sola vez. */
+class OnboardingActivity : StyledActivity() {
 
-    private val main = Handler(Looper.getMainLooper())
     private lateinit var body: FrameLayout
     private var tabs: List<TextView> = emptyList()
     private var tab = 0
@@ -33,6 +30,20 @@ class OnboardingActivity : Activity() {
     private var tourHud: HudView? = null
     private var tourText: TextView? = null
     private var tourStep = 0
+
+    private var bar: ProgressBar? = null
+    private var barLabel: TextView? = null
+    private var startButton: Button? = null
+
+    private val caps = listOf(
+        "Habla y listo" to "Di \"ivy\" y habla normal. Entiende español e inglés, sin abrir apps ni escribir.",
+        "Abre apps" to "\"abre WhatsApp\", \"lanza la cámara\", \"abre ajustes\".",
+        "Lee avisos" to "\"¿qué llegó?\" y te cuenta lo último. Nunca habla de avisos si no se lo pides.",
+        "Cámara y linterna" to "\"toma una foto\", \"prende la linterna\", \"apaga la linterna\".",
+        "Ajustes del teléfono" to "Rotación automática, brillo, brillo automático.",
+        "Mensajes" to "\"manda un mensaje a mamá que llego tarde\". Siempre confirma antes de enviar.",
+        "Datos y preguntas" to "Batería, wifi y hora sin internet. Lo que no es local lo resuelve el modelo.",
+    )
 
     private val tour = listOf(
         Triple(HudView.Focus.BATTERY, "Batería",
@@ -59,18 +70,26 @@ class OnboardingActivity : Activity() {
         }
     }
 
+    private val downloadTick = object : Runnable {
+        override fun run() {
+            refreshDownloads()
+            main.postDelayed(this, 500)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // visto queda marcado al abrir: si el sistema relanza el HOME mientras se
         // cambia el launcher por defecto, no se apila un segundo wizard
-        val seen = Prefs.onboarded(this)
         Prefs.setOnboarded(this)
+        // la descarga no debe cortarse por apagar la pantalla
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.BLACK)
-            setPadding(56, 96, 56, 48)
+            setPadding(56, 96, 56, 96)
         }
-        tabs = listOf("Qué es Ivy", "Permisos", "El HUD").mapIndexed { i, label ->
+        tabs = listOf("Qué puede hacer", "El HUD", "Permisos").mapIndexed { i, label ->
             TextView(this).apply {
                 text = label
                 textSize = 14f
@@ -79,15 +98,28 @@ class OnboardingActivity : Activity() {
                 setOnClickListener { show(i) }
             }
         }
-        val tabBar = LinearLayout(this).apply {
+        root.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             tabs.forEach { addView(it, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)) }
-        }
+        })
         body = FrameLayout(this)
-        root.addView(tabBar)
         root.addView(body, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        // descarga global: arranca sola y se ve en todas las pestañas
+        barLabel = TextView(this).apply {
+            textSize = 12f
+            setTextColor(Color.parseColor("#9BA1A6"))
+            gravity = Gravity.CENTER
+        }
+        bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 0
+        }
+        root.addView(barLabel)
+        root.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 8))
+
         setContentView(root)
-        show(if (seen) 1 else 0)   // al reabrirlo (pulsación larga) cae en Permisos
+        show(0)
     }
 
     // ---------------------------------------------------------------- secciones
@@ -103,123 +135,74 @@ class OnboardingActivity : Activity() {
         }
         body.removeAllViews()
         val section = when (index) {
-            0 -> about()
-            1 -> permissions()
-            else -> hudTour()
+            0 -> capabilities()
+            1 -> hudTour()
+            else -> permissions()
         }
         body.addView(ScrollView(this).apply { isFillViewport = true; addView(section) })
-        if (index == 2) main.postDelayed(tourTick, 3500)
+        if (index == 1) main.postDelayed(tourTick, 3500)
+        refreshDownloads()
     }
 
-    private fun about(): View {
+    private fun capabilities(): View {
         val box = column()
         box.addView(title("Ivy"))
         box.addView(para(
-            "Tu pantalla de inicio por voz. No hay apps que buscar ni chat que abrir: hablas y hace la acción.",
-            18f, Color.WHITE))
-        box.addView(para(
-            "Abre apps, lee notificaciones, toma fotos, dice batería y red. Es bilingüe: entiende español e inglés.",
-            15f, Color.parseColor("#9BA1A6")))
-        box.addView(para(
-            "Las acciones rápidas funcionan sin internet. Solo las peticiones que no son locales pasan por el modelo.",
-            15f, Color.parseColor("#9BA1A6")))
-        box.addView(para(
-            "Para hablar: toca la pantalla o di la palabra de activación.",
-            15f, Color.parseColor("#9BA1A6")))
-        box.addView(para("Voz", 15f, Color.parseColor("#9BA1A6")))
-        val mujer = Prefs.voiceMujer(this)
-        box.addView(LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            addView(button(if (mujer) "Mujer ✓" else "Mujer") { setVoice(true) })
-            addView(button(if (!mujer) "Hombre ✓" else "Hombre") { setVoice(false) })
-        })
-        box.addView(button("Continuar") { show(1) })
-        return box
-    }
+            "Tu pantalla de inicio por voz. Nada que buscar: hablas y hace la acción.",
+            18f, Color.WHITE,
+        ))
 
-    private fun setVoice(mujer: Boolean) {
-        Prefs.setVoiceMujer(this, mujer)
-        show(0)
-        Thread { com.nexus.voice.voice.VoiceFlow.get(this).syncVoice() }.start()
-    }
-
-    private fun permissions(): View {
-        val box = column()
-        box.addView(title("Permisos"))
-        box.addView(para("Ivy necesita estos permisos para funcionar. Puedes cambiarlos después manteniendo pulsado el HUD.",
-            15f, Color.parseColor("#9BA1A6")))
-
-        val mic = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
-            android.content.pm.PackageManager.PERMISSION_GRANTED
-        box.addView(permRow("Micrófono", "Escuchar la palabra de activación y tus comandos.", mic) {
-            requestPermissions(
-                buildList {
-                    add(android.Manifest.permission.RECORD_AUDIO)
-                    if (Build.VERSION.SDK_INT >= 33) add(android.Manifest.permission.POST_NOTIFICATIONS)
-                }.toTypedArray(), 1,
-            )
-        })
-
-        if (Build.VERSION.SDK_INT >= 33) {
-            val post = checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
-                android.content.pm.PackageManager.PERMISSION_GRANTED
-            box.addView(permRow("Notificaciones", "Mostrar el aviso del servicio de micrófono.", post) {
-                requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 2)
+        val cardWidth = (resources.displayMetrics.widthPixels * 0.76f).toInt()
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        caps.forEach { (heading, text) ->
+            row.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(20, 16, 20, 16)
+                addView(TextView(this@OnboardingActivity).apply {
+                    this.text = heading
+                    textSize = 18f
+                    setTextColor(HudView.Palette.CYAN.alt)
+                    setTypeface(null, Typeface.BOLD)
+                })
+                addView(TextView(this@OnboardingActivity).apply {
+                    this.text = text
+                    textSize = 14f
+                    setTextColor(Color.parseColor("#C8CDD2"))
+                    setLineSpacing(0f, 1.25f)
+                })
+            }, LinearLayout.LayoutParams(cardWidth, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                marginEnd = 24
             })
         }
+        val scroller = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(row)
+        }
+        box.addView(scroller, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+        ))
 
-        val listener = listenerEnabled()
-        box.addView(permRow("Leer notificaciones", "Para contarte qué llegó cuando se lo pidas.", listener) {
-            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-        })
+        val dots = TextView(this).apply {
+            textSize = 16f
+            gravity = Gravity.CENTER
+            setTextColor(HudView.Palette.CYAN.alt)
+            setPadding(0, 16, 0, 0)
+        }
+        fun paintDots(page: Int) {
+            dots.text = (caps.indices).joinToString(" ") { if (it == page) "●" else "○" }
+        }
+        paintDots(0)
+        scroller.setOnScrollChangeListener { _, x, _, _, _ ->
+            paintDots((x.toFloat() / (cardWidth + 24)).roundToInt().coerceIn(0, caps.size - 1))
+        }
+        box.addView(dots)
 
-        val power = getSystemService(android.os.PowerManager::class.java)
-        val free = power?.isIgnoringBatteryOptimizations(packageName) == true
-        box.addView(permRow(
-            "Segundo plano",
-            "Samsung: Ajustes → Batería → Límites de uso en segundo plano, y quita Ivy de \"Apps en suspensión\". Sin esto el sistema corta el micrófono.",
-            free,
-        ) {
-            try {
-                startActivity(Intent(
-                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                    android.net.Uri.parse("package:$packageName"),
-                ))
-            } catch (e: Exception) {
-                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-            }
-        })
-
-        val writeSettings = android.provider.Settings.System.canWrite(this)
-        box.addView(permRow(
-            "Cambiar ajustes",
-            "Para la rotación automática. El sistema pide confirmarlo en la pantalla siguiente.",
-            writeSettings,
-        ) {
-            try {
-                startActivity(Intent(
-                    Settings.ACTION_MANAGE_WRITE_SETTINGS,
-                    android.net.Uri.parse("package:$packageName"),
-                ))
-            } catch (e: Exception) {
-                startActivity(Intent(Settings.ACTION_SETTINGS))
-            }
-        })
-
-        val launcher = isDefaultLauncher()
-        box.addView(permRow("Pantalla de inicio", "Ivy reemplaza el launcher. Vuelves al sistema cuando quieras.", launcher) {
-            if (Build.VERSION.SDK_INT >= 29) {
-                val rm = getSystemService(RoleManager::class.java)
-                // el sistema saca el paquete solicitante del resultado, no del intent
-                if (rm != null) startActivityForResult(rm.createRequestRoleIntent(RoleManager.ROLE_HOME), 10)
-            } else {
-                startActivity(Intent(Settings.ACTION_HOME_SETTINGS))
-            }
-        })
-
-        box.addView(button("Compartir registros") { shareLogs() })
-        box.addView(button("Siguiente: el HUD") { show(2) })
+        box.addView(para(
+            "La palabra es \"ivy\". Cambiala en assets/wake.txt cuando quieras.",
+            13f, Color.parseColor("#9BA1A6"),
+        ))
+        box.addView(button("Siguiente: el HUD") { show(1) })
         return box
     }
 
@@ -234,7 +217,7 @@ class OnboardingActivity : Activity() {
             disk = 71
             media = 0.55f
             net = 25f
-            setOnClickListener {
+            onCenterTap = {
                 tourStep = (tourStep + 1) % tour.size
                 applyTourStep()
             }
@@ -248,9 +231,55 @@ class OnboardingActivity : Activity() {
         tourText = para("", 15f, Color.WHITE).apply { gravity = Gravity.CENTER }
         box.addView(tourText)
         applyTourStep()
-        box.addView(button("Listo, empezar") { done() })
+        box.addView(para(
+            "Mantén pulsado el centro del HUD para abrir los ajustes.",
+            13f, Color.parseColor("#9BA1A6"),
+        ))
+        box.addView(button("Siguiente: permisos") { show(2) })
         return box
     }
+
+    private fun permissions(): View {
+        val box = column()
+        box.addView(title("Permisos"))
+        box.addView(para(
+            "Ivy necesita estos permisos para funcionar. Puedes cambiarlos después desde ajustes.",
+            15f, Color.parseColor("#9BA1A6"),
+        ))
+        addPermissionRows(box)
+        box.addView(homeRoleRow())
+
+        box.addView(para(
+            "Las descargas siguen solas aunque salgas del asistente.",
+            13f, Color.parseColor("#9BA1A6"),
+        ))
+        startButton = button("Empezar a usar Ivy") { done() }.apply { isEnabled = false }
+        box.addView(startButton)
+        return box
+    }
+
+    /** Barra única: cuántos paquetes están listos y qué porcentaje lleva el actual. */
+    private fun refreshDownloads() {
+        val voz = if (Prefs.voiceMujer(this)) "tts-mujer" else "tts"
+        val listos = listOf(
+            Downloads.ready(this, ""),
+            Downloads.ready(this, voz),
+            Downloads.ready(this, "stt"),
+        ).count { it }
+        val current = Downloads.State.current
+        val percent = Downloads.State.percent
+        val done = listos == 3
+
+        bar?.progress = if (done) 100 else (listos * 100 / 3)
+        barLabel?.text = when {
+            done -> "Todo descargado"
+            current.isNotEmpty() -> "Descargando $current ${percent.coerceAtLeast(0)}%  ·  $listos de 3"
+            else -> "Preparando descargas  ·  $listos de 3"
+        }
+        startButton?.isEnabled = done
+    }
+
+    // ---------------------------------------------------------------- tour
 
     private fun applyTourStep() {
         val (focus, heading, text) = tour[tourStep]
@@ -264,128 +293,54 @@ class OnboardingActivity : Activity() {
         hud.notifs = com.nexus.voice.notify.NotifyStore.snapshot().size
     }
 
-    // ---------------------------------------------------------------- piezas
-
-    private fun column() = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        gravity = Gravity.CENTER_HORIZONTAL
-        setPadding(0, 32, 0, 0)
-    }
-
-    private fun shareLogs() {
-        val send = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, "Registros de Ivy")
-            putExtra(Intent.EXTRA_TEXT, com.nexus.voice.Diag.text(this@OnboardingActivity))
-        }
-        startActivity(Intent.createChooser(send, "Compartir registros"))
-    }
-
-    private fun title(t: String) = TextView(this).apply {
-        text = t
-        textSize = 26f
-        setTextColor(HudView.Palette.CYAN.alt)
-        setTypeface(null, Typeface.BOLD)
-        setPadding(0, 0, 0, 24)
-    }
-
-    private fun para(t: String, size: Float, color: Int) = TextView(this).apply {
-        text = t
-        textSize = size
-        setTextColor(color)
-        setLineSpacing(0f, 1.25f)
-        setPadding(0, 12, 0, 12)
-        gravity = Gravity.CENTER
-    }
-
-    private fun button(label: String, onClick: () -> Unit) = Button(this).apply {
-        text = label
-        setTextColor(HudView.Palette.CYAN.alt)
-        backgroundTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#12262E"))
-        setOnClickListener { onClick() }
-        setPadding(32, 16, 32, 16)
-    }
-
-    private fun permRow(title: String, detail: String, granted: Boolean, action: () -> Unit) = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        setPadding(0, 14, 0, 14)
-        addView(TextView(this@OnboardingActivity).apply {
-            text = title
-            textSize = 16f
-            setTextColor(if (granted) Color.parseColor("#30A46C") else Color.WHITE)
-        })
-        addView(TextView(this@OnboardingActivity).apply {
-            text = detail
-            textSize = 13f
-            setTextColor(Color.parseColor("#9BA1A6"))
-        })
-        if (!granted) addView(Button(this@OnboardingActivity).apply {
-            text = "Dar permiso"
-            setTextColor(HudView.Palette.CYAN.alt)
-            backgroundTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#12262E"))
-            setOnClickListener { action() }
-        })
-    }
-
-    // ---------------------------------------------------------------- permisos
-
-    private fun listenerEnabled(): Boolean {
-        val nm = getSystemService(NotificationManager::class.java) ?: return false
-        return if (Build.VERSION.SDK_INT >= 27) {
-            nm.isNotificationListenerAccessGranted(
-                android.content.ComponentName(this, com.nexus.voice.notify.NotifyService::class.java),
-            )
-        } else {
-            Settings.Secure.getString(contentResolver, "enabled_notification_listeners")
-                ?.contains(packageName) == true
-        }
-    }
-
-    private fun isDefaultLauncher(): Boolean {
-        if (Build.VERSION.SDK_INT >= 29) {
-            val rm = getSystemService(RoleManager::class.java)
-            return rm != null && rm.isRoleHeld(RoleManager.ROLE_HOME)
-        }
-        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-        return packageManager.resolveActivity(intent, 0)?.activityInfo?.packageName == packageName
-    }
+    // ---------------------------------------------------------------- ciclo
 
     private fun done() {
         Prefs.setOnboarded(this)
         finish()
     }
 
-    // ---------------------------------------------------------------- ciclo
-
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (tab == 1) show(1)
+        if (tab == 2) show(2)
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (tab == 1) show(1)
+        if (tab == 2) show(2)
     }
 
     override fun onResume() {
         super.onResume()
-        if (tab == 1) show(1)          // volvemos de Ajustes: refresca los estados
-        if (tab == 2) {
+        if (tab == 2) show(2)          // volvemos de Ajustes: refresca los estados
+        if (tab == 1) {
             tourHud?.animate = true
             tourHud?.invalidate()
             main.removeCallbacks(tourTick)
             main.postDelayed(tourTick, 3500)
         }
+        main.removeCallbacks(downloadTick)
+        main.postDelayed(downloadTick, 300)
     }
 
     override fun onPause() {
         main.removeCallbacks(tourTick)
+        main.removeCallbacks(downloadTick)
         tourHud?.animate = false
         super.onPause()
     }
 
     override fun onDestroy() {
         main.removeCallbacks(tourTick)
+        main.removeCallbacks(downloadTick)
         super.onDestroy()
+    }
+
+    /** El wizard bloquea hasta tener los tres paquetes. */
+    @Deprecated("bloqueo intencional durante la primera descarga")
+    override fun onBackPressed() {
+        val voz = if (Prefs.voiceMujer(this)) "tts-mujer" else "tts"
+        val done = Downloads.ready(this, "") && Downloads.ready(this, voz) && Downloads.ready(this, "stt")
+        if (done) super.onBackPressed()
     }
 }

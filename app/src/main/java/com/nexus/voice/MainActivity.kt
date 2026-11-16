@@ -81,14 +81,10 @@ class MainActivity : Activity() {
         Diag.init(this)
         immersive()
 
-        orb.setOnClickListener { toggle() }
-        root.setOnClickListener { toggle() }
-        val reopen = View.OnLongClickListener {
-            startActivity(Intent(this, com.nexus.voice.onboarding.OnboardingActivity::class.java))
-            true
+        orb.onCenterTap = { if (!flowActive) toggle() }
+        orb.onCenterLongPress = {
+            if (!flowActive) startActivity(Intent(this, SettingsActivity::class.java))
         }
-        orb.setOnLongClickListener(reopen)
-        root.setOnLongClickListener(reopen)
 
         // todo pasa por WakeLog: un solo sitio escribe el archivo y la pantalla
         voice.onLine = { WakeLog.add(it) }
