@@ -119,6 +119,12 @@ class OnboardingActivity : StyledActivity() {
         root.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 8))
 
         setContentView(root)
+        // Android 15+ con predictive back no llama onBackPressed: hay que registrar el callback
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+            ) { if (downloadsDone()) finish() }
+        }
         show(0)
     }
 
@@ -259,6 +265,12 @@ class OnboardingActivity : StyledActivity() {
     }
 
     /** Barra única: cuántos paquetes están listos y qué porcentaje lleva el actual. */
+    private fun downloadsDone(): Boolean {
+        val voz = if (Prefs.voiceMujer(this)) "tts-mujer" else "tts"
+        return Downloads.ready(this, "") && Downloads.ready(this, voz) &&
+            Downloads.ready(this, "stt")
+    }
+
     private fun refreshDownloads() {
         val voz = if (Prefs.voiceMujer(this)) "tts-mujer" else "tts"
         val listos = listOf(
@@ -339,8 +351,6 @@ class OnboardingActivity : StyledActivity() {
     /** El wizard bloquea hasta tener los tres paquetes. */
     @Deprecated("bloqueo intencional durante la primera descarga")
     override fun onBackPressed() {
-        val voz = if (Prefs.voiceMujer(this)) "tts-mujer" else "tts"
-        val done = Downloads.ready(this, "") && Downloads.ready(this, voz) && Downloads.ready(this, "stt")
-        if (done) super.onBackPressed()
+        if (downloadsDone()) super.onBackPressed()
     }
 }
