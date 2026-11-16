@@ -17,8 +17,8 @@ android {
         applicationId = "com.ivy.launcher"
         minSdk = 26
         targetSdk = 36
-        versionCode = 7
-        versionName = "0.7"
+        versionCode = 8
+        versionName = "0.8"
 
         ndkVersion = "27.3.13750724"
         externalNativeBuild { cmake { arguments += "-DCMAKE_BUILD_TYPE=Release" } }
@@ -52,8 +52,11 @@ android {
             val releaseKey = if (localProps.getProperty("IVY_RELEASE_KEY", "false") == "true")
                 localProps.getProperty("DEEPSEEK_KEY", "") else ""
             buildConfigField("String", "LLM_KEY", "\"$releaseKey\"")
-            buildConfigField("String", "MODEL_BASE_URL", "\"\"")
-            // los modelos del APK son los buenos en release
+            // paquetes públicos de modelos: wake, voz y oído se descargan al arrancar
+            buildConfigField(
+                "String", "MODEL_BASE_URL",
+                "\"https://github.com/samuel-nextstation/ivy-releases/releases/download/models-v1\"",
+            )
             if (localProps.getProperty("IVY_STORE") != null) signingConfig = signingConfigs.getByName("release")
         }
     }
