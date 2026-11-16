@@ -101,17 +101,17 @@ class OnboardingActivity : StyledActivity() {
         pages = buildPages()
 
         sectionView = TextView(this).apply {
-            textSize = 16f
-            setTextColor(Color.parseColor("#6B7280"))
-            setPadding(0, 0, 0, 8)
+            textSize = 20f
+            setTextColor(Color.parseColor("#9BA1A6"))
+            setPadding(0, 0, 0, 10)
         }
         root.addView(sectionView)
 
         bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
             progress = 0
-            progressTintList = android.content.res.ColorStateList.valueOf(HudView.Palette.CYAN.main)
-            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#12262E"))
+            progressTintList = android.content.res.ColorStateList.valueOf(HudView.Palette.CYAN.alt)
+            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(HudView.Palette.CYAN.dim)
         }
         root.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 6))
 
@@ -149,9 +149,9 @@ class OnboardingActivity : StyledActivity() {
 
     private fun buildPages(): List<Pair<String, () -> View>> {
         val list = mutableListOf<Pair<String, () -> View>>()
-        caps.forEach { (heading, text) -> list.add("Qué puede hacer" to { textPage(heading, text) }) }
-        tour.forEach { (focus, heading, text) -> list.add("El HUD" to { hudPage(focus, heading, text) }) }
-        permissionPages().forEach { list.add("Permisos" to it) }
+        caps.forEach { (heading, text) -> list.add("Ivy: Acciones" to { textPage(heading, text) }) }
+        tour.forEach { (focus, heading, text) -> list.add("Ivy: Monitoreo" to { hudPage(focus, heading, text) }) }
+        permissionPages().forEach { list.add("Ivy: Permisos" to it) }
         return list
     }
 
@@ -175,9 +175,18 @@ class OnboardingActivity : StyledActivity() {
         refreshDownloads()
     }
 
+    private fun heading(t: String) = TextView(this).apply {
+        text = t
+        textSize = 26f
+        setTypeface(null, Typeface.BOLD)
+        setTextColor(HudView.Palette.CYAN.alt)
+        gravity = Gravity.CENTER
+        setPadding(0, 0, 0, 20)
+    }
+
     private fun textPage(heading: String, text: String): View {
         val box = column().apply { gravity = Gravity.CENTER }
-        box.addView(title(heading))
+        box.addView(this.heading(heading))
         box.addView(para(text, 17f, Color.WHITE))
         return box
     }
@@ -198,7 +207,7 @@ class OnboardingActivity : StyledActivity() {
             (250 * resources.displayMetrics.density).toInt(),
             (250 * resources.displayMetrics.density).toInt(),
         ).apply { gravity = Gravity.CENTER_HORIZONTAL })
-        box.addView(para(heading, 18f, Color.WHITE))
+        box.addView(this.heading(heading))
         box.addView(para(text, 15f, Color.parseColor("#C8CDD2")))
         return box
     }
@@ -300,7 +309,7 @@ class OnboardingActivity : StyledActivity() {
 
     private fun permPage(name: String, detail: String, granted: Boolean, action: () -> Unit): View {
         val box = column().apply { gravity = Gravity.CENTER }
-        box.addView(title(name))
+        box.addView(this.heading(name))
         box.addView(para(
             if (granted) "Concedido." else "Falta concederlo.",
             15f, if (granted) Color.parseColor("#30A46C") else Color.parseColor("#9BA1A6"),
