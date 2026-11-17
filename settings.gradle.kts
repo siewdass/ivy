@@ -13,5 +13,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "nexus-launcher"
+rootProject.name = "ivy"
 include(":app")
