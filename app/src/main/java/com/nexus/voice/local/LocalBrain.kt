@@ -186,6 +186,12 @@ class LocalBrain(private val context: Context) {
             )
             .put(
                 JSONObject()
+                    .put("name", "screenshot")
+                    .put("description", "Take a screenshot of the phone screen.")
+                    .put("parameters", JSONObject().put("type", "object").put("properties", JSONObject())),
+            )
+            .put(
+                JSONObject()
                     .put("name", "take_photo")
                     .put("description", "Take a photo with the camera.")
                     .put("parameters", JSONObject().put("type", "object").put("properties", JSONObject())),

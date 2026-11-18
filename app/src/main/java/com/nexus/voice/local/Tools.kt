@@ -1,6 +1,7 @@
 package com.nexus.voice.local
 
 import android.content.Context
+import android.os.PowerManager
 import android.provider.ContactsContract
 
 /**
@@ -12,7 +13,19 @@ class Tools(private val context: Context) {
 
     private val actions = LocalActions(context)
 
+    /** Sin pantalla no hay dónde mostrarlo: se avisa en vez de fallar. */
+    private val NEEDS_SCREEN = setOf(
+        "open_app", "take_photo", "screenshot",
+        "set_rotation", "set_brightness", "brightness_by", "auto_brightness",
+    )
+
     fun run(call: ToolCall, speak: (String) -> Unit, done: () -> Unit) {
+        // con la pantalla apagada Ivy sigue oyendo, pero nada de lo que exige ver
+        if (call.name in NEEDS_SCREEN && screenOff()) {
+            speak("eso necesita la pantalla encendida")
+            done()
+            return
+        }
         when (call.name) {
             "open_app" -> answer(speak, done) {
                 call.arg("name")?.let { actions.openApp(it) } ?: "¿qué app abro?"
@@ -21,6 +34,18 @@ class Tools(private val context: Context) {
             "flashlight" -> answer(speak, done) { actions.torch(call.boolArg("on", true)) }
 
             "take_photo" -> answer(speak, done) { actions.photo() }
+
+            "screenshot" -> {
+                if (!com.nexus.voice.capture.ScreenshotService.available) {
+                    speak("activa capturas de pantalla en ajustes, en accesibilidad")
+                    done()
+                } else {
+                    com.nexus.voice.capture.ScreenshotService.capture { ok ->
+                        speak(if (ok) "captura guardada en la galería" else "no pude tomar la captura")
+                        done()
+                    }
+                }
+            }
 
             "set_rotation" -> answer(speak, done) { actions.rotation(call.boolArg("on", true)) }
 
@@ -48,6 +73,9 @@ class Tools(private val context: Context) {
             }
         }
     }
+
+    private fun screenOff(): Boolean =
+        !(context.getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
 
     private inline fun answer(speak: (String) -> Unit, done: () -> Unit, message: () -> String) {
         speak(message())

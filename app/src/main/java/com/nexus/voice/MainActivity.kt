@@ -217,7 +217,8 @@ class MainActivity : Activity() {
     /** Suelta el micrófono para el turno de voz sin descargar los modelos del wake. */
     private fun pauseWake() {
         if (!listening) return
-        startService(Intent(this, WakeWordService::class.java).putExtra("action", "pause"))
+        // el servicio queda vivo para que el STT tenga micrófono con la pantalla apagada
+        startForegroundService(Intent(this, WakeWordService::class.java).putExtra("action", "pause"))
         listening = false
         orb.active = false
     }

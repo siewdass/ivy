@@ -101,6 +101,11 @@ abstract class StyledActivity : Activity() {
         }
     }
 
+    protected fun screenshotsEnabled(): Boolean =
+        android.provider.Settings.Secure.getString(
+            contentResolver, "enabled_accessibility_services",
+        )?.contains("ScreenshotService") == true
+
     protected fun isDefaultLauncher(): Boolean {
         if (Build.VERSION.SDK_INT >= 29) {
             val rm = getSystemService(RoleManager::class.java)
@@ -150,6 +155,18 @@ abstract class StyledActivity : Activity() {
                 ))
             } catch (e: Exception) {
                 startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            }
+        })
+
+        box.addView(permRow(
+            "Capturas de pantalla",
+            "Para tomar capturas por voz. Se activa en Accesibilidad; Ivy no lee lo que hay en pantalla.",
+            screenshotsEnabled(),
+        ) {
+            try {
+                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            } catch (e: Exception) {
+                startActivity(Intent(Settings.ACTION_SETTINGS))
             }
         })
 

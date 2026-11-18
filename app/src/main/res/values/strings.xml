@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="accessibility_desc">Permite a Ivy tomar capturas de pantalla cuando se lo pides por voz. No lee el contenido de la pantalla.</string>
+</resources>

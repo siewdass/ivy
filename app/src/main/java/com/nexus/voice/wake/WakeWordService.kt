@@ -42,7 +42,9 @@ class WakeWordService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.getStringExtra("action")) {
-            "pause" -> { paused = true; return START_STICKY }
+            // el turno suelta el micrófono pero el servicio sigue en primer plano:
+            // así el STT captura aunque la pantalla esté apagada
+            "pause" -> { paused = true; closeMic(); return START_STICKY }
             "resume" -> paused = false
         }
         intent?.getStringExtra("wav")?.let { replay(it); return START_NOT_STICKY }

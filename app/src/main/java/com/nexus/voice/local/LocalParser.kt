@@ -18,6 +18,10 @@ object LocalParser {
         "notifications", "whats new",
     )
 
+    private val SCREENSHOT = listOf(
+        "captura de pantalla", "captura", "screenshot", "pantallazo", "screen shot",
+    )
+
     private val TIME = listOf(
         "que hora es", "que horas son", "dime la hora", "hora es", "what time",
     )
@@ -95,6 +99,7 @@ object LocalParser {
             if (target.isNotEmpty()) return ToolCall("open_app", """{"name":"$target"}""")
         }
 
+        if (SCREENSHOT.any { t.contains(it) }) return ToolCall("screenshot")
         if (PHOTO.any { t.contains(it) }) return ToolCall("take_photo")
         return null
     }
