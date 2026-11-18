@@ -89,35 +89,41 @@ class LocalStt(private val context: Context) {
                 // shortcut: createStream(términos) se cuelga con muchas palabras; vacío hasta medir el formato
                 val stream = engine.createStream("")
                 onLine("stt: stream listo")
-                val min = AudioRecord.getMinBufferSize(
-                    16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
-                )
-                // el wake acaba de soltar el micrófono: reintentar un par de veces
-                var tries = 0
-                while (tries < 4) {
-                    mic = try {
-                        AudioRecord(
-                            MediaRecorder.AudioSource.MIC, 16000,
-                            AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
-                            maxOf(min, 16000 * 2),
-                        )
-                    } catch (t: Throwable) {
-                        null
+                // el wake ya tiene el micrófono abierto: se toma su audio y no se
+                // cierra nada entre el "ivy" y la frase
+                val useBus = com.nexus.voice.local.MicBus.live
+                if (!useBus) {
+                    val min = AudioRecord.getMinBufferSize(
+                        16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
+                    )
+                    var tries = 0
+                    while (tries < 4) {
+                        mic = try {
+                            AudioRecord(
+                                MediaRecorder.AudioSource.MIC, 16000,
+                                AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
+                                maxOf(min, 16000 * 2),
+                            )
+                        } catch (t: Throwable) {
+                            null
+                        }
+                        if (mic?.state == AudioRecord.STATE_INITIALIZED) break
+                        runCatching { mic?.release() }
+                        tries++
+                        Thread.sleep(150)
                     }
-                    if (mic?.state == AudioRecord.STATE_INITIALIZED) break
-                    runCatching { mic?.release() }
-                    tries++
-                    Thread.sleep(150)
+                    if (mic == null || mic.state != AudioRecord.STATE_INITIALIZED) {
+                        runCatching { mic?.release() }
+                        mic = null
+                        onError("micrófono no disponible (fuente MIC)")
+                        return@Thread
+                    }
+                    onLine("stt: mic inicializado")
+                    mic.startRecording()
+                    onLine("mic abierto (${mic.audioSource}, ${mic.sampleRate} Hz)")
+                } else {
+                    onLine("stt: audio del wake")
                 }
-                if (mic == null || mic.state != AudioRecord.STATE_INITIALIZED) {
-                    runCatching { mic?.release() }
-                    mic = null
-                    onError("micrófono no disponible (fuente MIC)")
-                    return@Thread
-                }
-                onLine("stt: mic inicializado")
-                mic.startRecording()
-                onLine("mic abierto (${mic.audioSource}, ${mic.sampleRate} Hz)")
                 val buf = ShortArray(1600) // 100 ms
                 var silentReads = 0
                 val started = System.currentTimeMillis()
@@ -126,14 +132,22 @@ class LocalStt(private val context: Context) {
                 var lastLevelAt = started
                 while (listening) {
                     if (System.currentTimeMillis() - started > 12000) break
-                    val read = mic.read(buf, 0, buf.size)
-                    if (read <= 0) {
+                    val chunk: ShortArray?
+                    val read: Int
+                    if (useBus) {
+                        chunk = com.nexus.voice.local.MicBus.take(200)
+                        read = chunk?.size ?: 0
+                    } else {
+                        chunk = buf
+                        read = mic?.read(buf, 0, buf.size) ?: -1
+                    }
+                    if (read <= 0 || chunk == null) {
                         if (++silentReads == 10) onLine("el micrófono no entrega audio ($read)")
                         Thread.sleep(20)
                         continue
                     }
                     silentReads = 0
-                    val samples = FloatArray(read) { buf[it] / 32768f }
+                    val samples = FloatArray(read) { chunk[it] / 32768f }
                     val peak = samples.maxOf { kotlin.math.abs(it) }
                     if (peak > 0.02f) lastVoice = System.currentTimeMillis()
                     if (System.currentTimeMillis() - (lastLevelAt) > 400) {
@@ -150,7 +164,7 @@ class LocalStt(private val context: Context) {
                     val silentFor = System.currentTimeMillis() - lastVoice
                     if (engine.isEndpoint(stream) || silentFor > 2500) break
                 }
-                mic.stop()
+                mic?.stop()
                 runCatching { stream.release() }
                 onFinal(lastText.trim())
             } catch (t: Throwable) {

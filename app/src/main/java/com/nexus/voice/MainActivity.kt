@@ -100,7 +100,6 @@ class MainActivity : Activity() {
         // el wake tiene que despertar la app aunque esté en segundo plano
         WakeSignal.listener = { runOnUiThread { voice.handle() } }
         voice.brain.load()
-        Thread { voice.syncVoice() }.start()
         Thread {
             com.nexus.voice.local.ModelStore.ensure(this) { line -> WakeLog.add(line) }
         }.start()

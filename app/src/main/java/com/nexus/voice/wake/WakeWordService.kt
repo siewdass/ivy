@@ -42,10 +42,9 @@ class WakeWordService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.getStringExtra("action")) {
-            // el turno suelta el micrófono pero el servicio sigue en primer plano:
-            // así el STT captura aunque la pantalla esté apagada
-            "pause" -> { paused = true; closeMic(); return START_STICKY }
-            "resume" -> paused = false
+            // el turno usa el mismo stream: se deja de detectar, no se cierra el micrófono
+            "pause" -> { paused = true; return START_STICKY }
+            "resume" -> { paused = false; detector?.reset() }
         }
         intent?.getStringExtra("wav")?.let { replay(it); return START_NOT_STICKY }
         intent?.getStringExtra("tcp")?.let { startTcp(); return START_STICKY }
@@ -81,12 +80,6 @@ class WakeWordService : Service() {
             var silentReads = 0
             var announced = false
             while (running) {
-                // el turno de voz necesita el micrófono: se suelta y se retoma sin recargar modelos
-                if (paused) {
-                    closeMic()
-                    Thread.sleep(60)
-                    continue
-                }
                 val rec = record ?: openMic()
                 if (rec == null) {
                     Thread.sleep(300)
@@ -105,8 +98,10 @@ class WakeWordService : Service() {
                     continue
                 }
                 silentReads = 0
-                detector?.feed(buffer, read)
+                // en pausa el turno toma este mismo audio: no se cierra el micrófono
+                if (!paused) detector?.feed(buffer, read)
                 com.nexus.voice.local.AudioBus.push(buffer, read)
+                com.nexus.voice.local.MicBus.offer(buffer, read)
                 // debug: dump raw mic PCM so it can be scored offline
                 if (dumpUntil > 0) {
                     val now = System.currentTimeMillis()

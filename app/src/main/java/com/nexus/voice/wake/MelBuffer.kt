@@ -15,6 +15,12 @@ class MelBuffer(
         repeat(window) { rows.addLast(FloatArray(bins) { 1f }) }
     }
 
+    /** Vuelve al estado inicial: el audio del turno no debe sesgar el wake. */
+    fun reset() {
+        rows.clear()
+        repeat(window) { rows.addLast(FloatArray(bins) { 1f }) }
+    }
+
     fun append(flat: FloatArray, frames: Int) {
         for (f in 0 until frames) {
             val row = FloatArray(bins)

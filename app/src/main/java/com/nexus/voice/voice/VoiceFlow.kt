@@ -54,7 +54,16 @@ class VoiceFlow(private val context: Context) {
         localStt.onLevel = { level -> main.post { onLine("mic %.2f".format(level)) } }
         // nada pesado en el APK: primero se descarga, después se carga
         Thread {
-            syncVoice()
+            // los paquetes que faltan bajan en paralelo; la voz se carga en el primer wake
+            val mujer = com.nexus.voice.Prefs.voiceMujer(context)
+            val vozZip = if (mujer) "tts-es-mujer.zip" else "tts-es.zip"
+            val vozDir = if (mujer) "tts-mujer" else "tts"
+            val faltan = buildList {
+                if (!com.nexus.voice.local.Downloads.ready(context, vozDir)) add(vozZip)
+                if (!com.nexus.voice.local.Downloads.ready(context, "stt")) add("stt-es.zip")
+            }
+            com.nexus.voice.local.Downloads.prefetch(context, faltan, onLine)
+            prepareVoice()
             // el oído se carga al arrancar y queda en memoria: el primer "ivy" no espera
             if (com.nexus.voice.local.Downloads.zip(context, "stt-es.zip", "stt", onLine)) localStt.load()
         }.start()
@@ -62,6 +71,20 @@ class VoiceFlow(private val context: Context) {
 
     private var loadedMujer: Boolean? = null
     private var loadingVoice = false
+
+    /** Descarga la voz elegida sin cargarla: la carga espera al primer wake. */
+    @Synchronized
+    fun prepareVoice() {
+        if (piper.ready || piper.loading) return
+        val mujer = com.nexus.voice.Prefs.voiceMujer(context)
+        val zip = if (mujer) "tts-es-mujer.zip" else "tts-es.zip"
+        val folder = if (mujer) "tts-mujer" else "tts"
+        com.nexus.voice.local.Downloads.zip(context, zip, folder, onLine)
+    }
+
+    private fun ensureVoiceLoading() {
+        if (!piper.ready && !piper.loading) Thread { syncVoice() }.start()
+    }
 
     /** Descarga y carga la voz elegida en Prefs; si cambió, recarga. */
     @Synchronized
@@ -81,6 +104,7 @@ class VoiceFlow(private val context: Context) {
 
     fun handle() {
         if (busy) return
+        ensureVoiceLoading()
         busy = true
         com.nexus.voice.local.AgentBusy.working = true
         sentence.setLength(0)
@@ -92,6 +116,7 @@ class VoiceFlow(private val context: Context) {
     /** Debug entry: same path as a spoken command, without the microphone. */
     fun runText(text: String) {
         if (busy) return
+        ensureVoiceLoading()
         busy = true
         com.nexus.voice.local.AgentBusy.working = true
         sentence.setLength(0)
@@ -116,6 +141,7 @@ class VoiceFlow(private val context: Context) {
             stopListening()
             sessionDone = onText
             onLine("escuchando…")
+            com.nexus.voice.local.MicBus.begin()
             localStt.listen(
                 onPartial = { t -> main.post { onLine("tú: $t") } },
                 onFinal = { t -> main.post { complete(t.ifBlank { null }) } },
@@ -333,6 +359,7 @@ class VoiceFlow(private val context: Context) {
     private fun maybeFlowEnd() {
         if (!flowEnded || speaking > 0) return
         flowEnded = false
+        com.nexus.voice.local.MicBus.end()
         onFlowEnd()
     }
 

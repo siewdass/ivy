@@ -8,6 +8,10 @@ class FeatureBuffer(
 ) {
     private val rows = ArrayDeque<FloatArray>()
 
+    fun reset() {
+        rows.clear()
+    }
+
     fun append(embedding: FloatArray) {
         require(embedding.size == dim) { "expected $dim floats, got ${embedding.size}" }
         rows.addLast(embedding)

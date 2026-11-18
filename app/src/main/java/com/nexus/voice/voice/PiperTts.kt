@@ -25,8 +25,21 @@ class PiperTts(private val context: Context) {
 
     private val worker = Executors.newSingleThreadExecutor()
     private var engine: OfflineTts? = null
-    /** Frases fijas ya sintetizadas: las respuestas de herramientas suenan al instante. */
-    private val cache = java.util.concurrent.ConcurrentHashMap<String, FloatArray>()
+    /** LRU de audio ya sintetizado: frases fijas, nombres de apps y contactos. */
+    private val cache = object : LinkedHashMap<String, FloatArray>(24, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, FloatArray>?) = size > 24
+    }
+
+    private fun cached(text: String): FloatArray? = synchronized(cache) { cache[text] }
+
+    private fun remember(text: String, pcm: FloatArray) {
+        if (text.length > 120) return
+        synchronized(cache) { cache[text] = pcm }
+    }
+
+    private fun cacheSize(): Int = synchronized(cache) { cache.size }
+
+    private fun clearCache() = synchronized(cache) { cache.clear() }
     private var track: AudioTrack? = null
     @Volatile private var cancelled = false
     private val dir: File get() = File(context.filesDir, if (mujer) "tts-mujer" else "tts")
@@ -38,7 +51,7 @@ class PiperTts(private val context: Context) {
         this.mujer = mujer
         cancelled = false
         loading = true
-        cache.clear()
+        clearCache()
         worker.execute {
             val started = System.currentTimeMillis()
             try {
@@ -98,9 +111,9 @@ class PiperTts(private val context: Context) {
         )
         for (p in phrases) {
             if (cancelled) return
-            runCatching { cache[p] = tts.generate(p).samples }
+            runCatching { remember(p, tts.generate(p).samples) }
         }
-        onLine("frases fijas listas (${cache.size})")
+        onLine("frases fijas listas (${cacheSize()})")
     }
 
     /** Trozos cortos: la primera palabra suena antes de sintetizar el resto. */
@@ -143,7 +156,7 @@ class PiperTts(private val context: Context) {
             .build()
         track = out
         out.play()
-        cache[text.trim()]?.let { samples ->
+        cached(text.trim())?.let { samples ->
             onLine("primer audio en 0 ms (caché)")
             out.write(samples, 0, samples.size, AudioTrack.WRITE_BLOCKING)
             out.stop()
@@ -158,6 +171,7 @@ class PiperTts(private val context: Context) {
             // shortcut: el callback JNI pide Integer y la lambda de Kotlin no lo
             // expone, así que se trocea el texto en vez de usar streaming nativo.
             val audio = tts.generate(piece)
+            remember(piece, audio.samples)
             if (first) {
                 onLine("primer audio en ${System.currentTimeMillis() - started} ms")
                 first = false

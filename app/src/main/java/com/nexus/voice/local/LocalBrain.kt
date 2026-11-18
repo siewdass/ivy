@@ -45,7 +45,11 @@ class LocalBrain(private val context: Context) {
                     status("needle falló: ${t.message}")
                     -1
                 }
-                if (rc >= 0) status("router needle listo en ${System.currentTimeMillis() - started} ms")
+                if (rc >= 0) {
+                    status("router needle listo en ${System.currentTimeMillis() - started} ms")
+                    // primera llamada de calentamiento: sin esto cuesta ~1 s
+                    route("enciende la linterna") { }
+                }
                 return@execute
             }
             val h = try {
@@ -57,6 +61,7 @@ class LocalBrain(private val context: Context) {
             if (h != 0L) {
                 handle.set(h)
                 status("modelo local listo en ${System.currentTimeMillis() - started} ms")
+                route("enciende la linterna") { }
             }
         }
     }

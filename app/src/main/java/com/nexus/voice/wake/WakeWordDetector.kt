@@ -176,6 +176,15 @@ class WakeWordDetector(context: Context, private val onWake: (Float) -> Unit) {
         }
     }
 
+    /** Descarta el audio del turno antes de volver a escuchar "ivy". */
+    fun reset() {
+        pendingLen = 0
+        raw.fill(0)
+        melBuffer.reset()
+        featureBuffer.reset()
+        lastWake = System.currentTimeMillis()
+    }
+
     fun close() {
         melModel.close()
         embedModel.close()
