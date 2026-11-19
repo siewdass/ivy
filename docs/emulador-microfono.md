@@ -12,9 +12,20 @@ El wake word solo funciona en el emulador si se cumplen las tres cosas:
    `Failed to create voice virtio-snd-mic0`, macOS está bloqueando el proceso.
    Se resetea con `tccutil reset Microphone` y se acepta el pedido al arrancar.
 3. **Dispositivo de entrada correcto.** El emulador usa el micrófono por
-   defecto de macOS. Si es un Bluetooth (`WF-C500` en este Mac) que está
-   apagado, Ivy recibe silencio. Elegir el micrófono interno en
-   Ajustes → Sonido → Entrada.
+   defecto de macOS. Ojo: el Mac mini no trae micrófono interno; su única
+   entrada es la que se conecte (Bluetooth o USB). Si el auricular está
+   apagado o fuera de la oreja, entrega silencio digital (−91 dB).
+
+Cuando no hay micrófono usable, no hace falta: los wav se inyectan.
+
+```
+scripts/wake-wav.sh grabacion.wav      # puntaje del wake word
+scripts/stt-wav.sh grabacion.wav kroko # texto del oído
+```
+
+También se puede transmitir audio en vivo al detector por TCP (sin tocar
+CoreAudio): `adb forward tcp:9999 tcp:9999`, arrancar con `--es tcp 1` y
+mandar PCM16 16 kHz mono a 127.0.0.1:9999.
 
 Cómo saber que llega audio: `adb logcat | grep "mic pico"`. Un valor fijo en
 32768 es entrada falsa; un valor bajo que sube al hablar es micrófono real.
