@@ -15,6 +15,10 @@ object Prefs {
     fun voiceMujer(c: Context) = sp(c).getBoolean("voice_mujer", true)
     fun setVoiceMujer(c: Context, on: Boolean) = sp(c).edit().putBoolean("voice_mujer", on).apply()
 
+    /** Oído: moonshine tiny (32 MB) por defecto; kroko (114 MB) si se elige. */
+    fun earMoonshine(c: Context) = sp(c).getBoolean("ear_moon", true)
+    fun setEarMoonshine(c: Context, on: Boolean) = sp(c).edit().putBoolean("ear_moon", on).apply()
+
     /** Una sola vez por versión: mide la voz propia en este teléfono. */
     fun benchDone(c: Context) = sp(c).getBoolean("bench_tts", false)
     fun setBenchDone(c: Context) = sp(c).edit().putBoolean("bench_tts", true).apply()

@@ -17,9 +17,9 @@ import java.util.concurrent.Executors
  * Oído propio: zipformer español de sherpa-onnx, en streaming con resultados
  * parciales. Sustituye al SpeechRecognizer del sistema cuando está cargado.
  */
-class LocalStt(private val context: Context) {
+class LocalStt(private val context: Context) : Ear {
 
-    @Volatile var ready = false
+    @Volatile override var ready = false
         private set
 
     /** Nombres que conviene sesgar: apps instaladas, "ivy", etc. */
@@ -36,7 +36,7 @@ class LocalStt(private val context: Context) {
 
     private var loading = false
 
-    fun ensureLoading() = load()
+    override fun ensureLoading() = load()
 
     /** Idempotente: si ya está cargado o cargando, no hace nada. */
     @Synchronized
@@ -78,7 +78,7 @@ class LocalStt(private val context: Context) {
     }
 
     /** Escucha hasta que haya endpoint o silencio; entrega parciales y el texto final. */
-    fun listen(onPartial: (String) -> Unit, onFinal: (String) -> Unit, onError: (String) -> Unit) {
+    override fun listen(onPartial: (String) -> Unit, onFinal: (String) -> Unit, onError: (String) -> Unit) {
         val engine = rec ?: run { onError("sin oído propio"); return }
         if (listening) return
         listening = true
@@ -176,7 +176,7 @@ class LocalStt(private val context: Context) {
         }, "ivy-stt").start()
     }
 
-    fun stop() {
+    override fun stop() {
         listening = false
     }
 

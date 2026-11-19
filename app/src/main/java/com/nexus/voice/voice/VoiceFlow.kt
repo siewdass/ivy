@@ -53,20 +53,37 @@ class VoiceFlow(private val context: Context) {
         localStt.onLine = { line -> onLine(line) }
         localStt.hotwords = { appWords() }
         localStt.onLevel = { level -> main.post { onLine("mic %.2f".format(level)) } }
+        moonshine.onLine = { line -> onLine(line) }
+        moonshine.onLevel = { level -> main.post { onLine("mic %.2f".format(level)) } }
         // nada pesado en el APK: primero se descarga, después se carga
         Thread {
             // los paquetes que faltan bajan en paralelo; la voz se carga en el primer wake
             val mujer = com.nexus.voice.Prefs.voiceMujer(context)
             val vozZip = if (mujer) "tts-es-mujer.zip" else "tts-es.zip"
             val vozDir = if (mujer) "tts-mujer" else "tts"
+            val moon = com.nexus.voice.Prefs.earMoonshine(context)
             val faltan = buildList {
                 if (!com.nexus.voice.local.Downloads.ready(context, vozDir)) add(vozZip)
-                if (!com.nexus.voice.local.Downloads.ready(context, "stt")) add("stt-es.zip")
+                if (!moon && !com.nexus.voice.local.Downloads.ready(context, "stt")) add("stt-es.zip")
             }
             com.nexus.voice.local.Downloads.prefetch(context, faltan, onLine)
             prepareVoice()
             // el oído se carga al arrancar y queda en memoria: el primer "ivy" no espera
-            if (com.nexus.voice.local.Downloads.zip(context, "stt-es.zip", "stt", onLine)) localStt.load()
+            if (moon) moonshine.load() else if (com.nexus.voice.local.Downloads.zip(context, "stt-es.zip", "stt", onLine)) localStt.load()
+        }.start()
+    }
+
+    /** El oído activo según Prefs: moonshine (32 MB) o kroko (114 MB). */
+    private fun ear(): Ear = if (com.nexus.voice.Prefs.earMoonshine(context)) moonshine else localStt
+
+    /** Cambió el oído en Ajustes: carga el nuevo sin descargar el que no se usa. */
+    fun syncEar() {
+        Thread {
+            if (com.nexus.voice.Prefs.earMoonshine(context)) {
+                moonshine.load()
+            } else if (com.nexus.voice.local.Downloads.zip(context, "stt-es.zip", "stt", onLine)) {
+                localStt.load()
+            }
         }.start()
     }
 
@@ -127,8 +144,9 @@ class VoiceFlow(private val context: Context) {
     }
 
     private fun listen(onText: (String?) -> Unit, tries: Int = 0) {
-        if (!localStt.ready && tries == 0) localStt.ensureLoading()
-        if (!localStt.ready) {
+        val ear = ear()
+        if (!ear.ready && tries == 0) ear.ensureLoading()
+        if (!ear.ready) {
             if (tries == 0) onLine("cargando oído…")
             if (tries < 40) {
                 main.postDelayed({ if (sessionDone === onText || sessionDone == null) listen(onText, tries + 1) }, 500)
@@ -143,7 +161,7 @@ class VoiceFlow(private val context: Context) {
             sessionDone = onText
             onLine("escuchando…")
             com.nexus.voice.local.MicBus.begin()
-            localStt.listen(
+            ear.listen(
                 onPartial = { t -> main.post { onLine("tú: $t") } },
                 onFinal = { t -> main.post { complete(t.ifBlank { null }) } },
                 onError = { e -> main.post { onLine(e); complete(null) } },
@@ -243,6 +261,7 @@ class VoiceFlow(private val context: Context) {
 
     private fun stopListening() {
         localStt.stop()
+        moonshine.stop()
         silenceTimer?.let { main.removeCallbacks(it) }
         silenceTimer = null
         // recognizer?.destroy()   // respaldo del sistema, sin usar
@@ -398,6 +417,11 @@ class VoiceFlow(private val context: Context) {
         /** Una sola instancia: si el HUD se recrea, los modelos siguen cargados. */
         @Volatile private var shared: VoiceFlow? = null
 
+        /** true si el oído elegido ya está descargado: lo usa el wizard. */
+        fun earInstalled(context: android.content.Context): Boolean =
+            if (com.nexus.voice.Prefs.earMoonshine(context)) MoonshineStt.installed(context)
+            else com.nexus.voice.local.Downloads.ready(context, "stt")
+
         fun get(context: android.content.Context): VoiceFlow = shared ?: synchronized(this) {
             shared ?: VoiceFlow(context.applicationContext).also { shared = it }
         }
@@ -407,6 +431,7 @@ class VoiceFlow(private val context: Context) {
         stopListening()
         piper.close()
         localStt.close()
+        moonshine.close()
         brain.close()
     }
 }

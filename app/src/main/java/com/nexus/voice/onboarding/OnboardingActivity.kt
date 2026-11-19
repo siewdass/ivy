@@ -340,7 +340,7 @@ class OnboardingActivity : StyledActivity() {
     private fun downloadsDone(): Boolean {
         val voz = if (Prefs.voiceMujer(this)) "tts-mujer" else "tts"
         return Downloads.ready(this, "") && Downloads.ready(this, voz) &&
-            Downloads.ready(this, "stt")
+            com.nexus.voice.voice.VoiceFlow.earInstalled(this)
     }
 
     private fun refreshDownloads() {
@@ -348,7 +348,7 @@ class OnboardingActivity : StyledActivity() {
         val listos = listOf(
             Downloads.ready(this, ""),
             Downloads.ready(this, voz),
-            Downloads.ready(this, "stt"),
+            com.nexus.voice.voice.VoiceFlow.earInstalled(this),
         ).count { it }
         val done = listos == 3
         val parcial = Downloads.State.percent.coerceIn(0, 100) / 100f
