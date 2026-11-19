@@ -6,8 +6,19 @@ import android.content.Context
 object Wav {
     /** Devuelve (sampleRate, samples) o null si no está. */
     fun read(context: Context, name: String): Pair<Int, FloatArray>? = try {
-        context.assets.open(name).use { input ->
-            val bytes = input.readBytes()
+        context.assets.open(name).use { parse(it.readBytes()) }
+    } catch (e: Exception) {
+        null
+    }
+
+    fun readFile(file: java.io.File): Pair<Int, FloatArray>? = try {
+        parse(file.readBytes())
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun parse(bytes: ByteArray): Pair<Int, FloatArray>? = try {
+        run {
             var pos = 12
             var rate = 16000
             while (pos + 8 <= bytes.size) {
@@ -34,8 +45,8 @@ object Wav {
                 }
                 pos += 8 + size + (size and 1)
             }
+            null
         }
-        null
     } catch (e: Exception) {
         null
     }

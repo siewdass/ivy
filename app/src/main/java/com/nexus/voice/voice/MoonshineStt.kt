@@ -143,6 +143,21 @@ class MoonshineStt(private val context: Context) : Ear {
         ready = false
     }
 
+    /** Transcribe un wav de cualquier ruta: sirve para probar con grabaciones reales. */
+    fun transcribeFile(file: File, onResult: (String, Long) -> Unit) {
+        Thread {
+            val deadline = System.currentTimeMillis() + 60_000
+            while (!ready && System.currentTimeMillis() < deadline) Thread.sleep(200)
+            val t = engine ?: return@Thread onResult("moonshine no cargado", 0)
+            val pcm = Wav.readFile(file) ?: return@Thread onResult("no pude leer el wav", 0)
+            val started = System.currentTimeMillis()
+            val text = runCatching {
+                t.transcribeWithoutStreaming(pcm.second, pcm.first).text().trim()
+            }.getOrElse { "error: ${it.message}" }
+            onResult(text, System.currentTimeMillis() - started)
+        }.start()
+    }
+
     /** Reconoce los wav de prueba y devuelve texto y tiempos por frase. */
     fun bench(onResult: (List<String>) -> Unit) {
         Thread {

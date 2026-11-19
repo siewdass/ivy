@@ -405,6 +405,31 @@ class VoiceFlow(private val context: Context) {
         moonshine.bench(onResult)
     }
 
+    /** Prueba con un wav real: elige el oído activo y devuelve texto y ms. */
+    fun benchWav(path: String, useMoon: Boolean?, onResult: (String, Long) -> Unit) {
+        // useMoon null = el oído elegido en Ajustes; si no, se fuerza para comparar
+        val moon = useMoon ?: com.nexus.voice.Prefs.earMoonshine(context)
+        if (moon) moonshine.load() else Thread {
+            if (com.nexus.voice.local.Downloads.zip(context, "stt-es.zip", "stt", onLine)) localStt.load()
+        }.start()
+        Thread {
+            val deadline = System.currentTimeMillis() + 180_000
+            val ear = if (moon) moonshine else localStt
+            while (!ear.ready && System.currentTimeMillis() < deadline) Thread.sleep(200)
+            onLine("wav: oído ${if (moon) "moonshine" else "kroko"}")
+            val file = java.io.File(path)
+            val pcm = Wav.readFile(file)
+            if (pcm == null) {
+                onLine("wav: no se pudo leer $path")
+                return@Thread
+            }
+            var peak = 0f
+            for (v in pcm.second) if (kotlin.math.abs(v) > peak) peak = kotlin.math.abs(v)
+            onLine("wav: ${pcm.first} Hz, ${pcm.second.size} muestras, pico %.3f".format(peak))
+            if (moon) moonshine.transcribeFile(file, onResult) else localStt.transcribeFile(file, onResult)
+        }.start()
+    }
+
     fun benchStt(onResult: (List<String>) -> Unit) {
         Thread {
             val deadline = System.currentTimeMillis() + 40_000

@@ -188,6 +188,29 @@ class LocalStt(private val context: Context) : Ear {
         worker.shutdown()
     }
 
+    /** Transcribe un wav de cualquier ruta con el modelo en streaming. */
+    fun transcribeFile(file: File, onResult: (String, Long) -> Unit) {
+        worker.execute {
+            val engine = rec ?: run { onResult("kroko no cargado", 0); return@execute }
+            val pcm = Wav.readFile(file) ?: run { onResult("no pude leer el wav", 0); return@execute }
+            val started = System.currentTimeMillis()
+            val stream = engine.createStream("")
+            try {
+                // igual que el banco: el wav entero de una vez
+                stream.acceptWaveform(pcm.second, pcm.first)
+                stream.inputFinished()
+                while (engine.isReady(stream)) engine.decode(stream)
+                val raw = engine.getResult(stream)
+                onLine("stt: bruto '${raw.text}' tokens ${raw.tokens.size} listo ${engine.isReady(stream)}")
+                onResult(raw.text.trim(), System.currentTimeMillis() - started)
+            } catch (t: Throwable) {
+                onResult("error: ${t.message}", 0)
+            } finally {
+                runCatching { stream.release() }
+            }
+        }
+    }
+
     /** Banco: reconoce tres wav incluidos, mide tiempo y devuelve las líneas. */
     fun bench(onResult: (List<String>) -> Unit) {
         worker.execute {

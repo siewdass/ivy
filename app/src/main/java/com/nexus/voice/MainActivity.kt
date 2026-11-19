@@ -104,6 +104,14 @@ class MainActivity : Activity() {
             com.nexus.voice.local.ModelStore.ensure(this) { line -> WakeLog.add(line) }
         }.start()
         intent?.getStringExtra("cmd")?.let { voice.runText(it) }
+        intent?.getStringExtra("sttwav")?.let { path ->
+            val ear = when (intent.getStringExtra("ear")) {
+                "kroko" -> false
+                "moonshine" -> true
+                else -> null
+            }
+            voice.benchWav(path, ear) { text, ms -> runOnUiThread { WakeLog.add("wav: $text (${ms} ms)") } }
+        }
         intent?.getStringExtra("wav")?.let {
             startForegroundService(Intent(this, WakeWordService::class.java).putExtra("wav", it))
         }
@@ -172,6 +180,14 @@ class MainActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         intent.getStringExtra("cmd")?.let { voice.runText(it) }
+        intent.getStringExtra("sttwav")?.let { path ->
+            val ear = when (intent.getStringExtra("ear")) {
+                "kroko" -> false
+                "moonshine" -> true
+                else -> null
+            }
+            voice.benchWav(path, ear) { text, ms -> runOnUiThread { WakeLog.add("wav: $text (${ms} ms)") } }
+        }
         intent.getStringExtra("bench")?.let { what ->
             when (what) {
                 "tts" -> benchTts()
