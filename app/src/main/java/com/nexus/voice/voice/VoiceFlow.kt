@@ -39,6 +39,7 @@ class VoiceFlow(private val context: Context) {
     private val piper = PiperTts(context)
     private val localStt = LocalStt(context)
     val brain = LocalBrain(context)
+    private val moonshine by lazy { MoonshineStt(context) }
     // private var recognizer: SpeechRecognizer? = null   // respaldo del sistema, sin usar
     // private var tts: TextToSpeech? = null
     // private var ttsReady = false
@@ -375,6 +376,14 @@ class VoiceFlow(private val context: Context) {
     /** Mide la voz propia en el teléfono; los resultados se muestran en pantalla. */
     fun benchTts(phrases: List<String>, onResult: (List<String>) -> Unit) {
         piper.bench(phrases, onResult)
+    }
+
+    /** Oído alternativo: moonshine tiny streaming español. */
+    fun benchMoonshine(onResult: (List<String>) -> Unit) {
+        moonshine.onLine = { line -> onLine(line) }
+        onLine("cargando moonshine…")
+        moonshine.load()
+        moonshine.bench(onResult)
     }
 
     fun benchStt(onResult: (List<String>) -> Unit) {

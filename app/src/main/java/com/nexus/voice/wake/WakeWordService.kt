@@ -28,6 +28,8 @@ class WakeWordService : Service() {
     /** En pausa por un turno de voz: suelta el micrófono pero mantiene los modelos. */
     @Volatile private var paused = false
     private var detector: WakeWordDetector? = null
+    /** En silencio no se ejecutan los modelos del wake. */
+    private val gate = MicGate()
     private var record: AudioRecord? = null
     private var dumpUntil = 0L
     private var dump: java.io.FileOutputStream? = null
@@ -43,8 +45,8 @@ class WakeWordService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.getStringExtra("action")) {
             // el turno usa el mismo stream: se deja de detectar, no se cierra el micrófono
-            "pause" -> { paused = true; return START_STICKY }
-            "resume" -> { paused = false; detector?.reset() }
+            "pause" -> { paused = true; gate.reset(); return START_STICKY }
+            "resume" -> { paused = false; detector?.reset(); gate.reset() }
         }
         intent?.getStringExtra("wav")?.let { replay(it); return START_NOT_STICKY }
         intent?.getStringExtra("tcp")?.let { startTcp(); return START_STICKY }
@@ -99,7 +101,15 @@ class WakeWordService : Service() {
                 }
                 silentReads = 0
                 // en pausa el turno toma este mismo audio: no se cierra el micrófono
-                if (!paused) detector?.feed(buffer, read)
+                if (!paused) {
+                    // el pre-roll se entrega aparte para no perder el arranque de "ivy"
+                    val speech = gate.accept(buffer, read) { pcm, n -> detector?.feed(pcm, n) }
+                    if (speech) detector?.feed(buffer, read)
+                    else if (gate.ended) {
+                        detector?.reset()
+                        if (com.nexus.voice.BuildConfig.DEBUG) WakeLog.add("vad: silencio")
+                    }
+                }
                 com.nexus.voice.local.AudioBus.push(buffer, read)
                 com.nexus.voice.local.MicBus.offer(buffer, read)
                 // debug: dump raw mic PCM so it can be scored offline

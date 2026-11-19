@@ -87,5 +87,7 @@ kotlin {
 
 dependencies {
     implementation("org.tensorflow:tensorflow-lite:2.17.0")
+    // oído alternativo: moonshine tiny streaming español (32 MB, MIT)
+    implementation("ai.moonshine:moonshine-voice:0.1.6")
     testImplementation("junit:junit:4.13.2")
 }

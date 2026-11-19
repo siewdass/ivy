@@ -117,7 +117,13 @@ class MainActivity : Activity() {
         intent?.getStringExtra("bench")?.let { what ->
             when (what) {
                 "tts" -> benchTts()
-                "stt" -> voice.benchStt { lines -> runOnUiThread { lines.forEach { appendLog(it) } } }
+                "stt" -> voice.benchStt { lines -> runOnUiThread { lines.forEach { WakeLog.add(it) } } }
+                "moon" -> voice.benchMoonshine { lines ->
+                    runOnUiThread {
+                        WakeLog.add("bench moon: ${lines.size} líneas")
+                        lines.forEach { WakeLog.add(it) }
+                    }
+                }
                 "wake" -> voice.handle()
             }
         }
@@ -169,7 +175,13 @@ class MainActivity : Activity() {
         intent.getStringExtra("bench")?.let { what ->
             when (what) {
                 "tts" -> benchTts()
-                "stt" -> voice.benchStt { lines -> runOnUiThread { lines.forEach { appendLog(it) } } }
+                "stt" -> voice.benchStt { lines -> runOnUiThread { lines.forEach { WakeLog.add(it) } } }
+                "moon" -> voice.benchMoonshine { lines ->
+                    runOnUiThread {
+                        WakeLog.add("bench moon: ${lines.size} líneas")
+                        lines.forEach { WakeLog.add(it) }
+                    }
+                }
                 "wake" -> voice.handle()
             }
         }
