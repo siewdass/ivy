@@ -17,3 +17,5 @@ out/
 app/.cxx/
 app/src/main/assets/stt/
 app/src/main/assets/piper/
+__pycache__/
+*.pyc
